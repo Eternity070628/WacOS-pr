@@ -1,0 +1,53 @@
+name: Exercise Setup close decisions
+on:
+  push:
+    branches: [qa/wacos-70-regression-3]
+permissions:
+  contents: read
+jobs:
+  decisions:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Extract the installer function and substitute process calls
+        shell: pwsh
+        run: |
+          $code = Get-Content rust-teste/apps/setup/src/main.rs -Raw
+          $start = $code.IndexOf('fn close_everything()')
+          $end = $code.IndexOf('fn programs()', $start)
+          $harness = @'
+          use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+          static CLOSED: AtomicBool = AtomicBool::new(false);
+          static FAILED: AtomicBool = AtomicBool::new(false);
+          static ASKED: AtomicBool = AtomicBool::new(false);
+          const OUR_PROCS: &[&str] = &["WacOSTextEdit.exe"];
+          fn helper()->String {String::new()}
+          fn running(exe:&str)->bool {exe=="WacOSTextEdit.exe" && !CLOSED.load(SeqCst)}
+          fn status(_: &str){}
+          fn t(_: &str,en:&str)->String{en.to_string()}
+          fn run_wait(_: &str,_:&str,_:u32,_:bool){}
+          fn wait_gone(_: &str,_:u32)->bool{true}
+          fn pids(_: &str)->Vec<u32>{vec![32]}
+          fn request_close_pids(ids:&[u32]){assert_eq!(ids,&[32]); ASKED.store(true,SeqCst);}
+          fn kill(exe:&str){panic!("unexpected forced exit: {exe}")}
+          fn fail(_: &str){FAILED.store(true,SeqCst);}
+          struct Paths{dest:String}
+          fn p()->Paths { Paths{dest:String::new()} }
+          fn exists(_: &str)->bool{false}
+          fn ensure_explorer(){}
+          fn wait_our_apps_gone(ms:u32)->bool{assert_eq!(ms,20000);CLOSED.load(SeqCst)}
+          fn main(){
+              assert!(!close_everything());
+              assert!(ASKED.load(SeqCst) && FAILED.load(SeqCst));
+              FAILED.store(false,SeqCst);
+              CLOSED.store(true,SeqCst);
+              assert!(close_everything());
+              assert!(!FAILED.load(SeqCst));
+              println!("Both refusal and normal exit passed without force-terminating an application.");
+          }
+          '@
+          ($harness + [Environment]::NewLine + $code.Substring($start,$end-$start)) | rustc --edition 2021 - -o "$env:RUNNER_TEMP\checks.exe"
+          if ($LASTEXITCODE) { throw 'Compilation failed' }
+          & "$env:RUNNER_TEMP\checks.exe"

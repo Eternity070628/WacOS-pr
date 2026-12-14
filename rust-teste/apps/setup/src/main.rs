@@ -904,19 +904,14 @@ fn close_everything() -> bool {
     }
     let app_pids: Vec<u32> = OUR_PROCS.iter().flat_map(|exe| pids(exe)).collect();
     request_close_pids(&app_pids);
+    // A janela pode estar aguardando "Salvar", ou o usuário pode ter cancelado.
+    // Um timeout nunca autoriza descartar o documento (inclusive ao desinstalar).
     if !wait_our_apps_gone(20000) {
-        for exe in OUR_PROCS {
-            if running(exe) {
-                kill(exe);
-            }
+        fail(&t("Salve o trabalho e feche os apps do WacOS antes de tentar de novo.", "Save your work and close WacOS apps before trying again."));
+        if !running("WacOSShell.exe") {
+            ensure_explorer();
         }
-        if !wait_our_apps_gone(3000) {
-            fail(&t("Feche os aplicativos abertos do WacOS (como TextEdit/Terminal) e tente novamente.", "Close open WacOS apps (such as TextEdit/Terminal) and try again."));
-            if !running("WacOSShell.exe") {
-                ensure_explorer();
-            }
-            return false;
-        }
+        return false;
     }
     ensure_explorer();
     true
