@@ -904,19 +904,14 @@ fn close_everything() -> bool {
     }
     let app_pids: Vec<u32> = OUR_PROCS.iter().flat_map(|exe| pids(exe)).collect();
     request_close_pids(&app_pids);
+    // A janela pode estar aguardando "Salvar", ou o usuário pode ter cancelado.
+    // Um timeout nunca autoriza descartar o documento (inclusive ao desinstalar).
     if !wait_our_apps_gone(20000) {
-        for exe in OUR_PROCS {
-            if running(exe) {
-                kill(exe);
-            }
+        fail(&t("Salve o trabalho e feche os apps do WacOS antes de tentar de novo.", "Save your work and close WacOS apps before trying again."));
+        if !running("WacOSShell.exe") {
+            ensure_explorer();
         }
-        if !wait_our_apps_gone(3000) {
-            fail(&t("Feche os aplicativos abertos do WacOS (como TextEdit/Terminal) e tente novamente.", "Close open WacOS apps (such as TextEdit/Terminal) and try again."));
-            if !running("WacOSShell.exe") {
-                ensure_explorer();
-            }
-            return false;
-        }
+        return false;
     }
     ensure_explorer();
     true
@@ -1969,16 +1964,59 @@ fn valid_extraction(root: &str) -> bool {
     let exes: Vec<_> = files.iter().filter(|f| ext_of(f) == ".exe").collect();
     !exes.is_empty() && exes.iter().all(|f| std::fs::metadata(format!("{root}\\bin\\{f}")).map(|m| m.len() > 0).unwrap_or(false))
 }
+// Os vigias também se chamam WacOSShell.exe. Só a janela da instância
+// principal desta instalação confirma que a fila de mensagens funciona.
+fn responsive_pid(exe: &str) -> Option<u32> {
+    let class = if exe.eq_ignore_ascii_case("WacOSShell.exe") { w!("ShellMensagens") } else { w!("WacOSBarrasDeTitulo") };
+    unsafe {
+        let hwnd = FindWindowW(class, None).ok()?;
+        let mut pid = 0;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if !pids(exe).contains(&pid) || SendMessageTimeoutW(hwnd, WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 500, None).0 == 0 {
+            return None;
+        }
+        Some(pid)
+    }
+}
+
+#[derive(Default)]
+struct StartupProbe {
+    first: Option<(u32, u64)>,
+}
+impl StartupProbe {
+    fn observe(&mut self, pid: Option<u32>, elapsed_ms: u64) -> bool {
+        match (self.first, pid) {
+            (Some((prev, since)), Some(now)) if prev == now => elapsed_ms.saturating_sub(since) >= 5000,
+            _ => {
+                self.first = pid.map(|p| (p, elapsed_ms));
+                false
+            }
+        }
+    }
+}
+
+#[test]
+fn restart_needs_one_responsive_instance() {
+    let mut probe = StartupProbe::default();
+    assert!(!probe.observe(None, 0));
+    assert!(!probe.observe(Some(11), 100));
+    assert!(!probe.observe(None, 4900));
+    assert!(!probe.observe(Some(11), 5100));
+    assert!(!probe.observe(Some(12), 10100));
+    assert!(!probe.observe(Some(12), 15099));
+    assert!(probe.observe(Some(12), 15100));
+}
+
 fn wait_running(exe: &str, ms: u32) -> bool {
-    let mut waited = 0;
-    while waited < ms {
-        if running(exe) {
+    let start = std::time::Instant::now();
+    let mut probe = StartupProbe::default();
+    while start.elapsed() < std::time::Duration::from_millis(ms.into()) {
+        if probe.observe(responsive_pid(exe), start.elapsed().as_millis() as u64) {
             return true;
         }
         std::thread::sleep(std::time::Duration::from_millis(250));
-        waited += 250;
     }
-    running(exe)
+    false
 }
 fn relaunch_checked(exe: &str) -> bool {
     if !exists(exe) {
@@ -1999,6 +2037,10 @@ fn apply_update(root: &str) -> bool {
         return false;
     }
     let dest = p().dest.clone();
+    if !comum::versao::newer(&version_of(root), &version_of(&dest)) {
+        fail(&t("O pacote não é mais novo que a instalação atual.", "The package is not newer than the installed build."));
+        return false;
+    }
     let excluded = parse_modo_excluded_exes(&read_text(&format!("{dest}\\modo.txt")));
     let pairs = update_file_pairs(root, &dest, &excluded);
     let mut targets: Vec<String> = pairs.iter().map(|(_, to)| to.clone()).collect();
@@ -2565,7 +2607,7 @@ fn paint() {
             heading(&format!("WacOS {}", a().inst_ver), &mut yy);
             para(&t("O WacOS já está instalado neste PC. O que você quer fazer?", "WacOS is already installed on this PC. What would you like to do?"), 13.5, fg(), &mut yy);
             yy += 4.0;
-            let novo = a().from_pkg && a().pkg_ver != a().inst_ver && !a().pkg_ver.is_empty();
+            let novo = a().from_pkg && comum::versao::newer(&a().pkg_ver, &a().inst_ver);
             let upd = if novo { format!("{}{}", t("Atualizar para ", "Update to "), a().pkg_ver) } else { t("Procurar atualizações", "Check for updates") };
             let upd_d = if novo { t("Troca os programas por estes, com os seus ajustes e escolhas mantidos.", "Replaces the programs with these ones; your settings and choices stay.") } else { t("Procura a versão mais nova e instala, com os seus ajustes mantidos.", "Looks for the latest version and installs it; your settings stay.") };
             let hs = a().home_sel;
@@ -2660,7 +2702,10 @@ fn paint() {
             } else if !relerr.is_empty() {
                 para(&relerr, 13.5, fg(), &mut yy);
                 next = t("Tentar de novo", "Try Again");
-            } else if relr.tag == a().inst_ver {
+            } else if comum::versao::build(&relr.tag).is_none() || comum::versao::build(&a().inst_ver).is_none() {
+                para(&t("Não foi possível comparar as versões.", "Could not compare the build numbers."), 13.5, fg(), &mut yy);
+                next = t("Tentar de novo", "Try Again");
+            } else if !comum::versao::newer(&relr.tag, &a().inst_ver) {
                 para(&format!("{}{}).", t("O WacOS está atualizado (", "WacOS is up to date ("), a().inst_ver), 13.5, fg(), &mut yy);
                 next = t("Fechar", "Close");
             } else {
@@ -2835,7 +2880,7 @@ fn next() {
         }
         Page::Home => match a().home_sel {
             0 => {
-                if a().from_pkg && a().pkg_ver != a().inst_ver && !a().pkg_ver.is_empty() {
+                if a().from_pkg && comum::versao::newer(&a().pkg_ver, &a().inst_ver) {
                     a().flow = Flow::Update;
                     start_work(|| do_install(true));
                 } else {
@@ -2887,9 +2932,9 @@ fn next() {
         Page::Apps => start_work(|| do_install(false)),
         Page::UpdCheck => {
             let (r, e) = rel();
-            if !e.is_empty() {
+            if !e.is_empty() || comum::versao::build(&r.tag).is_none() || comum::versao::build(&a().inst_ver).is_none() {
                 start_check();
-            } else if r.tag == a().inst_ver {
+            } else if !comum::versao::newer(&r.tag, &a().inst_ver) {
                 unsafe {
                     let _ = PostMessageW(a().hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
                 }

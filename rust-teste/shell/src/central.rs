@@ -881,14 +881,49 @@ pub unsafe trait IPolicyConfig: IUnknown {
         if shell::foto() {
             return;
         }
-        unsafe {
-            if let Ok(p) = CoCreateInstance::<_, IPolicyConfig>(&super::CLSID_POLICY_CONFIG_CLIENT, None, CLSCTX_ALL) {
-                let w_ = wz(id);
-                for r in [eConsole, eMultimedia, eCommunications] {
-                    let _ = p.SetDefaultEndpoint(pc(&w_), r);
-                }
+        // Não registrar sucesso antes de consultar o dispositivo que o Windows escolheu.
+        let changed = unsafe { switch_and_check(id) };
+        match changed {
+            Err(e) => {
+                crate::log!("som: falha ao trocar a saída: {e}");
+                crate::atualizacao::avisar(&tr("Som"), &comum::tr_pick("Não foi possível mudar a saída de som.", "Could not switch audio output."));
             }
+            Ok(false) => crate::log!("som: aguardando confirmação da saída padrão"),
+            Ok(true) => crate::log!("som: troca da saída padrão confirmada"),
         }
+    }
+
+    unsafe fn switch_and_check(id: &str) -> comum::windows::core::Result<bool> {
+        let en = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+        let policy = CoCreateInstance::<_, IPolicyConfig>(&super::CLSID_POLICY_CONFIG_CLIENT, None, CLSCTX_ALL)?;
+        let requested = wz(id);
+        check_roles(|role| {
+            policy.SetDefaultEndpoint(pc(&requested), role).ok()?;
+            let current = en.GetDefaultAudioEndpoint(eRender, role)?.GetId()?;
+            let matches = from_w(current.as_wide()).eq_ignore_ascii_case(id);
+            CoTaskMemFree(Some(current.0 as *const c_void));
+            Ok(matches)
+        })
+    }
+
+    fn check_roles<E>(mut switch: impl FnMut(ERole) -> std::result::Result<bool, E>) -> std::result::Result<bool, E> {
+        let mut confirmed = true;
+        for role in [eConsole, eMultimedia, eCommunications] {
+            confirmed &= switch(role)?;
+        }
+        Ok(confirmed)
+    }
+
+    #[test]
+    fn output_confirmation_requires_all_roles() {
+        let mut calls = 0;
+        assert_eq!(check_roles(|role| {
+            calls += 1;
+            Ok::<_, ()>(role != eMultimedia)
+        }), Ok(false));
+        assert_eq!(calls, 3);
+        assert_eq!(check_roles(|_| Ok::<_, ()>(true)), Ok(true));
+        assert_eq!(check_roles(|_| Err("refused")), Err("refused"));
     }
     
 }

@@ -135,7 +135,7 @@ fn in_move_size(h: HWND) -> bool {
 }
 /// na_hora = janela que acabou de aparecer: vai direto para o lugar (issue #29)
 fn clamp(h: HWND, na_hora: bool) {
-    if !candidate(h) || in_move_size(h) {
+    if !candidate(h) || crate::revelar::parked(h) || in_move_size(h) {
         return;
     }
     unsafe {

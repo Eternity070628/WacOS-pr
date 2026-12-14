@@ -1,0 +1,66 @@
+name: WacOS Windows checks
+on:
+  push:
+    branches: [qa/wacos-70-regression*]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Unit tests
+        working-directory: rust-teste
+        run: cargo test --locked -p wacos-setup -p wacos-comum -p wacos-textedit -p wacos-shell --no-fail-fast
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Windows targets
+        run: rustup target add i686-pc-windows-msvc
+      - name: Unified build
+        shell: powershell
+        run: |
+          $sdk = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\Include' -Directory | Sort-Object Name -Descending | Select-Object -First 1
+          $env:INCLUDE = "$sdk\um;$sdk\shared;$sdk\ucrt"
+          & .\rust-teste\build-rust.ps1 -Unica
+          if (-not (Test-Path .\rust-teste\dist\WacOS-Unica\bin\WacOSShell.exe)) { throw 'missing shell' }
+          exit 0
+  copy:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Simulate failed upgrade in a temporary installation
+        shell: powershell
+        run: |
+          $text = Get-Content instalador\instalar.ps1 -Raw
+          $helper = $text.Substring($text.IndexOf('function Copy-WacOSFolder'), $text.IndexOf('function Pergunta') - $text.IndexOf('function Copy-WacOSFolder'))
+          . ([scriptblock]::Create($helper))
+          $start = $text.IndexOf('# Antes de alterar')
+          $copy = [scriptblock]::Create($text.Substring($start, $text.IndexOf('Write-Host "Programas copiados') - $start))
+          $src = Join-Path $env:RUNNER_TEMP 'pkg'
+          $dest = Join-Path $env:RUNNER_TEMP 'installed'
+          $Atualizar = $true
+          function Anota($s) {}
+          New-Item -Type Directory "$src\bin","$dest\bin","$src\tools" | Out-Null
+          Set-Content "$src\bin\a.txt" 'new contents'
+          Set-Content "$src\bin\b.txt" 'new file'
+          Set-Content "$dest\bin\a.txt" 'old'
+          Set-Content "$dest\bin\versao.txt" 'build-69'
+          Set-Content "$src\bin\versao.txt" 'build-70'
+          Set-Content "$dest\tools" 'block directory creation'
+          $failed = $false
+          try { & $copy } catch { Write-Host $_; $failed = $_.Exception.Message -like 'Copy failed*' }
+          if (!$failed -or (Get-Content "$dest\bin\a.txt") -ne 'old' -or (Test-Path "$dest\bin\b.txt") -or (Get-Content "$dest\bin\versao.txt") -ne 'build-69') { throw 'rollback failed' }
+          Remove-Item -LiteralPath "$dest\tools"
+          & $copy
+          if ((Get-Content "$dest\bin\a.txt") -ne 'new contents' -or (Get-Content "$dest\bin\versao.txt") -ne 'build-70') { throw 'copy failed' }
+          exit 0
