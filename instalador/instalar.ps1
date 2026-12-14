@@ -20,8 +20,15 @@ $log  = Join-Path $dest 'instalacao.log'
 $velho = Join-Path $env:LOCALAPPDATA 'Programs\SequoiaShell'
 $temVelho = Test-Path (Join-Path $velho 'bin\SequoiaShell.exe')
 
+function Copy-WacOSFolder($From, $To) {
+    robocopy $From $To /E /NFL /NDL /NJH /NJS /NP /R:2 /W:1 /XF *.log versao.txt | Out-Null
+    if ($LASTEXITCODE -ge 8) {
+        throw "Copy failed ($LASTEXITCODE): $From -> $To"
+    }
+}
+
 function Pergunta($texto) { if ($Silencioso) { return $true }; (Read-Host "$texto (s/n)").Trim().ToLower().StartsWith('s') }
-function Sair { if (-not $Silencioso) { Read-Host 'Enter para sair' }; exit }
+function Sair { if ($Silencioso) { exit 1 }; Read-Host 'Enter para sair'; exit }
 function Anota($linha) { Add-Content -Encoding utf8 $log ("{0:yyyy-MM-dd HH:mm:ss} {1}" -f (Get-Date), $linha) }
 
 Write-Host ("WacOS - " + $(if ($Atualizar) { "atualizar`n" } else { "instalador`n" }))
@@ -39,6 +46,28 @@ if (-not (Test-Path (Join-Path $src '..\bin\WacOSShell.exe')) -and -not (Test-Pa
 if ($Atualizar -and -not (Test-Path (Join-Path $dest 'bin\WacOSShell.exe')) -and -not $temVelho) {
     Write-Host "O WacOS ainda não está instalado neste PC ($dest). Use instalar.cmd."
     Sair
+}
+$apps = 'WacOSFinder','WacOSSettings','WacOSActivityMonitor','WacOSTerminal','WacOSCalculator','WacOSNotes','WacOSScreenshot','WacOSWindow32Host',
+        'WacOSPreview','WacOSReminders','WacOSCalendar','WacOSTextEdit','WacOSClock','WacOSWeather','WacOSContacts','WacOSPhotos',
+        'WacOSTimeMachine','WacOSMusic','WacOSQuickTime','WacOSForceQuit','WacOSMaps','WacOSAppStore','WacOSArchiveUtility','WacOSSafari',
+        'SequoiaFinder','SequoiaSettings','SequoiaActivityMonitor','SequoiaTerminal','SequoiaCalculator','SequoiaNotes','SequoiaScreenshot','SequoiaWindow32Host'
+# Never discard unsaved work. A background update must not close documents
+# or shut down the shell while waiting for the user to answer a save prompt.
+$abertos = @(Get-Process $apps -ErrorAction SilentlyContinue)
+if ($abertos) {
+    $names = ($abertos.ProcessName | Sort-Object -Unique) -join ', '
+    if ($Silencioso) { throw "Save your work and close $names before updating." }
+    Write-Host "Abertos: $names"
+    if (-not (Pergunta 'Fechar esses apps?')) { exit 1 }
+    foreach ($p in $abertos) {
+        if (-not $p.HasExited) { [void]$p.CloseMainWindow() }
+    }
+    for ($i = 0; $i -lt 40 -and (Get-Process $apps -ErrorAction SilentlyContinue); $i++) {
+        Start-Sleep -Milliseconds 500
+    }
+    if (Get-Process $apps -ErrorAction SilentlyContinue) {
+        throw 'Save your work and close WacOS apps before trying again.'
+    }
 }
 $shellAberto = [bool](Get-Process WacOSShell, SequoiaShell -ErrorAction SilentlyContinue)
 $build = [Environment]::OSVersion.Version.Build
@@ -75,16 +104,8 @@ if ($barrasAbertas) {
     if (Test-Path $tb) { Start-Process $tb -ArgumentList '--sair' -Wait }
     for ($i = 0; $i -lt 20 -and (Get-Process WacOSTitleBars -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 250 }
 }
-$apps = 'WacOSFinder','WacOSSettings','WacOSActivityMonitor','WacOSTerminal','WacOSCalculator','WacOSNotes','WacOSScreenshot','WacOSWindow32Host',
-        'WacOSPreview','WacOSReminders','WacOSCalendar','WacOSTextEdit','WacOSClock','WacOSWeather','WacOSContacts','WacOSPhotos',
-        'WacOSTimeMachine','WacOSMusic','WacOSQuickTime','WacOSForceQuit','WacOSTitleBars',
-        'SequoiaFinder','SequoiaSettings','SequoiaActivityMonitor','SequoiaTerminal','SequoiaCalculator','SequoiaNotes','SequoiaScreenshot','SequoiaWindow32Host'
-$abertos = Get-Process $apps -ErrorAction SilentlyContinue
-if ($abertos) {
-    Write-Host ("Abertos: " + (($abertos | Select-Object -ExpandProperty ProcessName -Unique) -join ', '))
-    if (-not (Pergunta 'Fechar esses apps?')) { exit }
-    $abertos | Stop-Process -Force
-    Start-Sleep 1
+if (Get-Process WacOSTitleBars -ErrorAction SilentlyContinue) {
+    throw 'Close WacOS Title Bars and try again.'
 }
 
 # 1. Programas, ícones e sons
@@ -92,12 +113,12 @@ New-Item -ItemType Directory -Force $dest | Out-Null
 Anota "instalando de $src"
 # cursor-leopard: o cursor do tema Mac OS X Leopard, em <instalação>\cursor\Leopard (o Shell aplica ao entrar no tema)
 if (Test-Path "$src\cursor-leopard\Leopard") {
-    robocopy "$src\cursor-leopard\Leopard" "$dest\cursor\Leopard" /E /NFL /NDL /NJH /NJS /NP | Out-Null
+    Copy-WacOSFolder "$src\cursor-leopard\Leopard" "$dest\cursor\Leopard"
     Anota 'copiado: cursor\Leopard'
 }
 foreach ($pasta in 'bin', 'icones', 'sons', 'tools') {
     if (Test-Path "$src\$pasta") {
-        robocopy "$src\$pasta" "$dest\$pasta" /E /NFL /NDL /NJH /NJS /NP /XF *.log | Out-Null
+        Copy-WacOSFolder "$src\$pasta" "$dest\$pasta"
         Anota "copiado: $pasta"
     }
 }
@@ -106,6 +127,10 @@ Get-ChildItem $dest -Recurse -File | Unblock-File  # veio da internet/zip: sem o
 Remove-Item "$dest\bin\WacOSWindow32Host.exe" -Force -ErrorAction SilentlyContinue
 # o instalador novo (build-15) vai junto: o "Atualizar Agora" do Ajustes abre ele (sem ele, cai neste script)
 if (Test-Path "$src\WacOSSetup.exe") { Copy-Item "$src\WacOSSetup.exe" "$dest\WacOSSetup.exe" -Force -ErrorAction SilentlyContinue; Unblock-File "$dest\WacOSSetup.exe" -ErrorAction SilentlyContinue }
+# Só anunciar a nova versão depois de copiar todas as pastas.
+if (Test-Path "$src\bin\versao.txt") {
+    Copy-Item -LiteralPath "$src\bin\versao.txt" -Destination "$dest\bin\versao.txt" -Force
+}
 Write-Host "Programas copiados para $dest"
 
 # 1b. Instalação com o nome antigo (Sequoia Shell): a tarefa do login e o atalho passam para o WacOS e a pasta velha
@@ -186,7 +211,7 @@ if ($Atualizar) {  # só os arquivos; o resto (ajustes, fontes, cursor, atalho, 
     if ($shellAberto) { Start-Process $exe -WorkingDirectory (Split-Path $exe); Write-Host "`nAtualizado. O WacOS abriu de novo." }
     elseif ($Silencioso) { Write-Host "`nAtualizado." }
     else { Write-Host "`nAtualizado."; if (Pergunta 'Abrir o WacOS agora?') { Start-Process $exe -WorkingDirectory (Split-Path $exe) } }
-    exit
+    exit 0
 }
 
 # 1c. O que é da Apple e não vem no pacote do GitHub (fontes SF, sons de alerta, cursor): baixado aqui, no próprio
@@ -239,7 +264,7 @@ if (-not (Get-ChildItem $curRaiz -Directory -ErrorAction SilentlyContinue)) { $c
 $cur = Get-ChildItem $curRaiz -Directory -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($completo -and $cur -and ($curRaiz -like "$apple*" -or (Pergunta "Usar o cursor do Mac ($($cur.Name))?"))) {
     $cdir = Join-Path $dest "cursor\$($cur.Name)"
-    robocopy $cur.FullName $cdir /E /NFL /NDL /NJH /NJS /NP | Out-Null
+    Copy-WacOSFolder $cur.FullName $cdir
     Get-ChildItem $cdir -File | Unblock-File
     $creg = 'HKCU:\Control Panel\Cursors'
     $mapa = Get-Content "$curRaiz\cursores.txt" -Encoding utf8  # papel=arquivo (ex.: Arrow=arrowS.cur)

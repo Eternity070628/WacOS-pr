@@ -1,0 +1,21 @@
+name: WacOS Windows checks
+on:
+  push:
+    branches: [qa/wacos-70-regression*]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Windows targets
+        run: rustup target add i686-pc-windows-msvc
+      - name: Unit tests
+        working-directory: rust-teste
+        run: cargo test --locked -p wacos-setup -p wacos-comum -p wacos-textedit -p wacos-shell --no-fail-fast
+      - name: Unified build
+        run: ./rust-teste/build-rust.ps1 -Unica

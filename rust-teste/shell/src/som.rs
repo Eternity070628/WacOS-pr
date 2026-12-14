@@ -456,7 +456,6 @@ fn set_mute(m: bool) {
 }
 fn set_default(id: &str) {
     central::set_default_output(id);
-    log!("som: saída padrão trocada para {id}");
     read(true);
     menubar::sound_changed(true);
 }

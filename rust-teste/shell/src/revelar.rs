@@ -726,6 +726,11 @@ pub fn foreground(h: HWND) {
 pub fn owns(_h: HWND) -> bool {
     false
 }
+/// Só o Mostrar Mesa pode mover estas janelas até terminar a restauração.
+pub fn parked(h: HWND) -> bool {
+    let st = s();
+    st.revealed && st.moved.iter().any(|m| m.h == h.0 as isize)
+}
 pub fn active() -> bool {
     s().revealed
 }

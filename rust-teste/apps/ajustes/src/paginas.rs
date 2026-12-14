@@ -774,7 +774,10 @@ pub fn atualizacao() -> Page {
             u.state = 1;
         }
     }
-    let tem = u.state == 2 && !u.novo.is_empty() && u.novo != u.atual;
+    if u.state == 2 && u.erro.is_empty() && (comum::versao::build(&u.atual).is_none() || comum::versao::build(&u.novo).is_none()) {
+        u.erro = tr("não deu para conferir agora");
+    }
+    let tem = u.state == 2 && u.erro.is_empty() && comum::versao::newer(&u.novo, &u.atual);
     let mut rows = vec![
         value_s("Versão instalada", &if u.atual.is_empty() { tr(if u.state == 2 { "desconhecida" } else { "Procurando…" }) } else { u.atual.clone() }),
         value_s("Versão mais nova", &if u.state == 1 {
