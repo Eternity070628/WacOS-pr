@@ -4191,6 +4191,10 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESUL
                 if should_poll_bt(cs.detail, with_st(|s| s.radio[1]), unsafe { GetTickCount64() }, BT_READ_AT.load(Ordering::Relaxed)) {
                     load_detail(Det::Bt);
                 }
+                if cs.detail == Some(Det::Som) && crate::som::control_outputs_changed() {
+                    cs.det_outs = outputs();
+                    place();
+                }
                 read_fast();
                 read_media();
                 paint();

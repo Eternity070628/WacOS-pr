@@ -137,9 +137,52 @@ pub static GERACAO: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64:
 pub fn geracao() -> u64 {
     GERACAO.load(std::sync::atomic::Ordering::Relaxed)
 }
+fn display_allowed(omit: &str, name: &str) -> bool {
+    name.is_empty() || !omit.split('|').any(|d| d.eq_ignore_ascii_case(name))
+}
+pub fn mirror_on(mon: HMONITOR, key: &str) -> bool {
+    use comum::windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITORINFOEXW};
+    let omit = setting(key, "");
+    if omit.is_empty() {
+        return true;
+    }
+    let mut mi = MONITORINFOEXW::default();
+    mi.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+    if !unsafe { GetMonitorInfoW(mon, &mut mi.monitorInfo) }.as_bool() {
+        return true;
+    }
+    display_allowed(&omit, String::from_utf16_lossy(&mi.szDevice).trim_end_matches('\0'))
+}
+#[test]
+fn display_filter_matches_only_whole_device_names() {
+    let omit = r"\\.\DISPLAY2|\\.\DISPLAY12";
+    assert!(display_allowed(omit, r"\\.\DISPLAY1"));
+    assert!(!display_allowed(omit, r"\\.\display2"));
+    assert!(display_allowed("", r"\\.\display2"));
+    assert!(display_allowed(omit, ""));
+}
+
 pub fn setting(key: &str, def: &str) -> String {
     SETTINGS.read().unwrap().get(key).cloned().unwrap_or_else(|| def.to_string())
 }
+fn app_matches(list: &str, path: &str) -> bool {
+    let name = path.rsplit(['\\', '/']).next().unwrap_or("").to_lowercase();
+    !name.is_empty() && list.split('|').any(|item| item == name)
+}
+pub fn native_for(h: HWND, key: &str) -> bool {
+    let list = setting(key, "");
+    !list.is_empty() && app_matches(&list, &crate::apps::exe_of_window(h))
+}
+#[test]
+fn compatibility_matches_executable_not_substrings() {
+    let list = "editor.exe|áudio player.exe";
+    assert!(app_matches(list, r"C:\Apps\Editor.EXE"));
+    assert!(app_matches(list, "Áudio Player.exe"));
+    assert!(!app_matches(list, "myeditor.exe"));
+    assert!(!app_matches(list, r"C:\editor.exe\helper.exe"));
+    assert!(!app_matches("", ""));
+}
+
 fn settings_path() -> std::path::PathBuf {
     data_path("ajustes.txt")
 }

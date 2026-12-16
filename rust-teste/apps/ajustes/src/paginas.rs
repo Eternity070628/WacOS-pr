@@ -706,8 +706,12 @@ fn upd_check() {
             // bin\versao.txt e a mais nova direto do GitHub
             let versao = std::fs::read_to_string(format!("{}\\versao.txt", bin_dir())).unwrap_or_default();
             u.atual = versao.trim_start_matches('\u{feff}').lines().next().unwrap_or("").trim().to_string();
-            // primeiro a release mais nova do GitHub; sem resposta ou sem release, o atualizacao.json do GitLab
-            let achou = [("api.github.com", "/repos/renzyxreal/WacOS/releases/latest"), ("gitlab.com", "/renzyx/WacOS/-/raw/main/atualizacao.json")]
+            // Same order as the updater. The public manifest also works without the releases API.
+            let achou = [
+                ("api.github.com", "/repos/renzyxreal/WacOS/releases/latest"),
+                ("gitlab.com", "/renzyx/WacOS/-/raw/main/atualizacao.json"),
+                ("raw.githubusercontent.com", "/renzyxreal/WacOS/main/atualizacao.json"),
+            ]
                 .into_iter()
                 .filter_map(|(h, p)| comum::rede::get(h, p, "WacOS", 4 << 20))
                 .find(|b| !comum::rede::json_field(&String::from_utf8_lossy(b), "tag_name").is_empty());
@@ -989,6 +993,20 @@ pub fn set_shell_do_windows(on: bool) {
     }
     reg_set_sz(HKEY_CURRENT_USER, WINLOGON_K, "Shell", &format!("\"{exe}\""));
 }
+fn alternar_desktop() {
+    if crate::modo_foto() {
+        return;
+    }
+    if let Some(h) = crate::paginas2::shell_msg_window() {
+        // Same cleanup as the exit shortcut, including taskbar and folder associations.
+        if unsafe { PostMessageW(h, WM_HOTKEY, WPARAM(1), LPARAM(0)) }.is_err() {
+            app2d::message_box(&tr("Não foi possível fechar o Shell."), "WacOS", MB_OK | MB_ICONERROR);
+        }
+    } else {
+        shell_open(&format!("{}\\WacOSShell.exe", bin_dir()), None);
+    }
+}
+
 fn turn_shell_off() {
     let r = app2d::message_box(&tr("O WacOS vai fechar agora e não vai mais abrir ao entrar no Windows. A barra de tarefas e o Explorador do Windows voltam como antes, e as pastas voltam a abrir no Explorador.\n\nPara usar de novo: abra \"WacOS\" no Menu Iniciar."), &tr("Desligar o WacOS?"), MB_OKCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2);
     if r != IDOK {
@@ -1106,6 +1124,7 @@ fn general_page(personal: bool) -> Page {
     ], "Apps Padrão", ""));
     p.groups.push(g(vec![
         toggle("Abrir ao entrar no Windows", shell_auto_start_cached, set_shell_auto_start_async, ""),
+        toggle("Manter o Finder pronto em segundo plano", || setting("finder_reserva", "1") == "1", |on| set_setting("finder_reserva", if on { "1" } else { "0" }), "Desative para liberar a memória da janela de reserva. As pastas podem demorar mais para abrir."),
         // pedido no Discord (04/12): cada pasta abre na visão em que foi deixada (o Finder lê na hora)
         toggle("Lembrar a visão de cada pasta no Finder", || setting("finder_vista_por_pasta", "0") == "1", |on| set_setting("finder_vista_por_pasta", if on { "1" } else { "0" }), "Ícones, lista, colunas ou galeria, por pasta. As pastas sem escolha abrem na visão padrão."),
         // Só o Dock e a barra de menus (modo=dock): o resto fica com o Windows. Reinicia o Shell.
@@ -1127,10 +1146,23 @@ fn general_page(personal: bool) -> Page {
         }),
         // reinicia só o Shell (barra, Dock, mesa, vidro): o mesmo do "ShellReiniciar" que a atualização usa
         button("Reiniciar o WacOS", "Reiniciar", shell_reiniciar, "Fecha e abre de novo a barra de menus, o Dock, a mesa e o vidro, sem sair do Windows. Os seus apps continuam abertos."),
+        button("Alternar entre Windows e WacOS", "Alternar agora", alternar_desktop, "Fecha ou abre o Shell nesta sessão, sem alterar a inicialização."),
         button("Parar de usar o WacOS", "Desligar…", turn_shell_off, "Fecha o Shell e devolve a barra de tarefas e o Explorador do Windows"),
     ], "WacOS", "Só o Dock e a barra de menus: a área de trabalho, as pastas, o Alt+Tab, a tecla Windows, a captura de tela e as barras de título ficam com o Windows."));
+    p.groups.push(crate::backup::group());
     let _ = set_shell_do_windows;
     p
+}
+
+#[test]
+fn session_switch_is_separate_from_permanent_shutdown() {
+    for personal in [true, false] {
+        let page = general_page(personal);
+        let rows = || page.groups.iter().flat_map(|g| g.rows.iter());
+        for label in ["Alternar entre Windows e WacOS", "Parar de usar o WacOS", "Reiniciar o WacOS"] {
+            assert_eq!(rows().filter(|r| r.label == label && r.click.is_some()).count(), 1);
+        }
+    }
 }
 
 #[test]

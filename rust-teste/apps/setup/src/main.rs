@@ -1680,7 +1680,40 @@ fn json_str(j: &str, key: &str, from: usize) -> Option<(String, usize)> {
     }
     Some((out.trim_start_matches('\u{FEFF}').to_string(), q))
 }
-/// sem a API (limite de 60 por hora por IP): a página pública da release tem o mesmo
+// The checked-in manifest points to GitLab. Only use its checksum for the identically
+// named GitHub release artifact. Never follow a URL supplied by this fallback.
+fn raw_release(j: &str, installed: &str) -> Option<(String, String, u64)> {
+    let tag = json_str(j, "tag_name", 0)?.0;
+    let digits = tag.strip_prefix("build-")?;
+    if digits.len() > 10 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let build = digits.parse::<u64>().ok()?;
+    if installed.strip_prefix("build-").and_then(|s| s.parse::<u64>().ok()).is_some_and(|n| n > build) {
+        return None;
+    }
+    let (src, sha, size) = select_release_zip(j, "https://gitlab.com/renzyx/WacOS/-/raw/downloads/")?;
+    if src != format!("https://gitlab.com/renzyx/WacOS/-/raw/downloads/WacOS-{tag}.zip")
+        || sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some((format!("https://github.com/renzyxreal/WacOS/releases/download/{tag}/WacOS-{tag}.zip"), sha, size))
+}
+
+#[test]
+fn raw_release_pins_package_and_rejects_stale_manifests() {
+    let j = r#"{"tag_name":"build-70","assets":[{"browser_download_url":"https://gitlab.com/renzyx/WacOS/-/raw/downloads/WacOS-build-70.zip","digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","size":42}]}"#;
+    let (url, sha, size) = raw_release(j, "build-69").unwrap();
+    assert_eq!(url, "https://github.com/renzyxreal/WacOS/releases/download/build-70/WacOS-build-70.zip");
+    assert_eq!((sha, size), ("a".repeat(64), 42));
+    assert!(raw_release(j, "build-71").is_none());
+    for bad in ["build-70/..", "build-", "build-1.0"] {
+        assert!(raw_release(&j.replace("build-70", bad), "").is_none());
+    }
+    assert!(raw_release(&j.replace("sha256:", "bad:"), "").is_none());
+    assert!(raw_release(&j.replace("WacOS-build", "AuthUX-build"), "").is_none());
+}
+
 fn check_github() {
     if !comum::edicao::ATUALIZA_PELO_GITHUB {
         // edição em Rust: as releases do GitHub são do C++; instala só do pacote local (build-rust.ps1)
@@ -1690,9 +1723,10 @@ fn check_github() {
     // responder ou não tiver release, o atualizacao.json do GitLab (mesmo formato da API de releases do GitHub:
     // tag_name, published_at, body e assets[].browser_download_url/digest/size). Cada fonte só pode mandar baixar
     // do próprio projeto (GitLab #3: a conta antiga renzyxx foi suspensa e nunca é usada).
-    const FONTES: [(&str, &str, &str); 2] = [
+    const FONTES: [(&str, &str, &str); 3] = [
         ("api.github.com", "/repos/renzyxreal/WacOS/releases/latest", "https://github.com/renzyxreal/WacOS/releases/download/"),
         ("gitlab.com", "/renzyx/WacOS/-/raw/main/atualizacao.json", "https://gitlab.com/renzyx/WacOS/"),
+        ("raw.githubusercontent.com", "/renzyxreal/WacOS/main/atualizacao.json", ""),
     ];
     let mut j = String::new();
     let mut origem = "";
@@ -1723,7 +1757,12 @@ fn check_github() {
             r.notes.push(tt);
         }
     }
-    if let Some((url, sha, size)) = select_release_zip(&j, origem) {
+    let package = if origem.is_empty() {
+        raw_release(&j, &version_of(&p().dest))
+    } else {
+        select_release_zip(&j, origem)
+    };
+    if let Some((url, sha, size)) = package {
         r.url = url;
         r.sha = sha;
         r.size = size;

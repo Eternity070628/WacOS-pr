@@ -670,6 +670,54 @@ pub mod diag {
         let _ = unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &mut pm as *mut _ as *mut PROCESS_MEMORY_COUNTERS, std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32) };
         (gpu_uso_mb().unwrap_or(0.0), pm.PrivateUsage as f64 / 1048576.0)
     }
+    // Once per diagnostic report, never per frame. Keep only a five-minute baseline.
+    #[derive(Default)]
+    struct ResourceTrend {
+        baseline: Option<[i64; 4]>,
+        intervals: u32,
+    }
+    impl ResourceTrend {
+        fn sample(&mut self, current: [i64; 4]) -> Option<[i64; 4]> {
+            let base = self.baseline.get_or_insert(current);
+            self.intervals += 1;
+            if self.intervals <= 30 {
+                return None;
+            }
+            let delta = std::array::from_fn(|i| current[i] - base[i]);
+            *base = current;
+            self.intervals = 1;
+            Some(delta)
+        }
+    }
+    #[test]
+    fn resources_report_net_change_and_roll_over() {
+        let mut trend = ResourceTrend::default();
+        for i in 0..=60 {
+            let d = trend.sample([200 + i, 500 - i, 30, 10 + i * 2]);
+            assert_eq!(d, if i == 30 || i == 60 { Some([30, -30, 0, 60]) } else { None });
+        }
+    }
+
+    fn report_resources(private_mb: f64) {
+        use comum::windows::Win32::System::Threading::*;
+        static TREND: Global<ResourceTrend> = Global::new(ResourceTrend { baseline: None, intervals: 0 });
+        let mut handles = 0;
+        let (gdi, user) = unsafe {
+            let process = GetCurrentProcess();
+            if GetProcessHandleCount(process, &mut handles).is_err() {
+                return;
+            }
+            (GetGuiResources(process, GR_GDIOBJECTS), GetGuiResources(process, GR_USEROBJECTS))
+        };
+        if private_mb <= 0.0 || gdi == 0 || user == 0 {
+            return;
+        }
+        let now = [private_mb.round() as i64, handles as i64, gdi as i64, user as i64];
+        if let Some([mb, h, g, u]) = TREND.get().sample(now) {
+            log!("diag recursos: privada {} MB ({mb:+}), handles {handles} ({h:+}), GDI {gdi} ({g:+}), USER {user} ({u:+}) em 30 intervalos", now[0]);
+        }
+    }
+
     struct D {
         ultimo: Option<(f64, f64)>,
         antes: Option<(f64, f64)>,
@@ -725,6 +773,7 @@ pub mod diag {
         v.retain(|(_, x)| x.0.abs() >= 0.5 || x.1.abs() >= 0.5);
         v.sort_by(|a, b| (b.1 .0.abs() + b.1 .1.abs()).total_cmp(&(a.1 .0.abs() + a.1 .1.abs())));
         let m = medir();
+        report_resources(m.1);
         let t: Vec<String> = v.iter().take(8).map(|(k, x)| format!("{k}: vídeo {:+.1} privada {:+.1} ({} quadros)", x.0, x.1, x.2)).collect();
         log!("diag memória: vídeo {:.0} MB, privada {:.0} MB; 10 s: {}", m.0, m.1, if t.is_empty() { "nada mudou".into() } else { t.join("; ") });
     }

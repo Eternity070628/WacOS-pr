@@ -4456,7 +4456,7 @@ fn sync_displays() {
             let _ = EnumDisplayMonitors(None, None, Some(cb), LPARAM(&mut mons as *mut _ as isize));
         }
         let principal = { let _g = UseView::new(0); dock_mon().0 as isize };
-        mons.retain(|&m| m != principal);
+        mons.retain(|&m| m != principal && shell::mirror_on(HMONITOR(m as _), "dock_omit"));
     }
     let mut mudou = false;
     // os que saíram (monitor desligado ou a opção desligada)

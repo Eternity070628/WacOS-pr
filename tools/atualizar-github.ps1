@@ -4,6 +4,7 @@
 #  2. GitLab, only when GitHub can't be reached or has no release: atualizacao.json on the main branch of
 #     gitlab.com/renzyx/WacOS (same shape as the GitHub releases API: tag_name, published_at, body and
 #     assets[].browser_download_url/digest/size); the .zip itself lives on the downloads branch.
+#  3. The upstream main manifest on raw.githubusercontent.com. Only the matching GitHub release ZIP is eligible.
 # GitLab issue #3: the old GitHub account (renzyxx) was suspended and is never used; each place may only point to a
 # package of its own project, and a package without a SHA-256 is refused.
 #  -Verificar -Saida <file>: only checks (System Settings calls it when the page opens) and writes one item per line:
@@ -15,7 +16,8 @@ $ErrorActionPreference = 'Stop'
 # where to look, in order: name, list of the latest version, and the only place its package may come from
 $fontes = @(
   @{ Nome = 'GitHub'; Manifesto = 'https://api.github.com/repos/renzyxreal/WacOS/releases/latest'; Origem = 'https://github.com/renzyxreal/WacOS/releases/download/' },
-  @{ Nome = 'GitLab'; Manifesto = 'https://gitlab.com/renzyx/WacOS/-/raw/main/atualizacao.json'; Origem = 'https://gitlab.com/renzyx/WacOS/' }
+  @{ Nome = 'GitLab'; Manifesto = 'https://gitlab.com/renzyx/WacOS/-/raw/main/atualizacao.json'; Origem = 'https://gitlab.com/renzyx/WacOS/' },
+  @{ Nome = 'GitHub raw'; Manifesto = 'https://raw.githubusercontent.com/renzyxreal/WacOS/main/atualizacao.json'; Origem = 'https://github.com/renzyxreal/WacOS/releases/download/'; Raw = $true }
 )
 if (-not $Bin) { $Bin = Join-Path $env:LOCALAPPDATA 'Programs\WacOS\bin' }
 $out = New-Object System.Collections.Generic.List[string]
@@ -38,7 +40,17 @@ $rel = $null; $origem = ''; $falhas = @()
 foreach ($f in $fontes) {
   if (-not $Verificar) { Write-Host "Looking for the latest version on $($f.Nome)..." }
   try {
-    $r = Invoke-RestMethod -Headers $h -Uri $f.Manifesto -TimeoutSec 20
+    $r = Invoke-RestMethod -Headers $h -Uri $f.Manifesto -TimeoutSec 12
+    if ($f.Raw) {
+      $tag = [string]$r.tag_name
+      if ($tag -cnotmatch '\Abuild-[0-9]{1,10}\z') { throw 'invalid build' }
+      if ($atual -match '\Abuild-([0-9]{1,10})\z' -and [long]$Matches[1] -gt [long]$tag.Substring(6)) { throw 'stale manifest' }
+      $name = "WacOS-$tag.zip"
+      $pkg = @($r.assets | Where-Object { $_.name -ceq $name -and $_.digest -cmatch '\Asha256:[0-9a-fA-F]{64}\z' })
+      if ($pkg.Count -ne 1) { throw 'missing or ambiguous package' }
+      $pkg[0].browser_download_url = "$($f.Origem)$tag/$name"
+      $r.assets = $pkg
+    }
     if ($r -and $r.tag_name) { $rel = $r; $origem = $f.Origem; break }
     $falhas += "$($f.Nome): no release"
   } catch { $falhas += "$($f.Nome): $($_.Exception.Message)" }

@@ -916,8 +916,8 @@ fn open_level(native: HWND, menu: HMENU, nr: RECT) {
     let mut l = Box::new(Level { id: st.next_id, native, menu, wnd: HWND::default(), back: HWND::default(), s: ui::GpuSurface::default(), glass: false, clipped: false, items: Vec::new(), hover: -1, w: 0.0, h: 0.0, text_l: TEXTL, view: 0.0, scroll: 0.0, scale: 1.0 });
     read_items(&mut l);
     unsafe {
-        if l.items.is_empty() {
-            log!("menu: sem itens com texto ({} no nativo), fica o nativo", GetMenuItemCount(menu));
+        if l.items.is_empty() || shell::native_for(native, "native_menu_apps") {
+            log!("menu: usando o menu nativo ({} itens)", GetMenuItemCount(menu));
             let _ = SetPropW(native, w!("ShellMenuLivre"), HANDLE(1 as *mut _)); // antes de mover: a DLL não o manda de volta
             if let Some(p) = st.levels.last() {
                 // o pai está fora da tela: o nativo vem para perto do nosso
@@ -1372,7 +1372,7 @@ pub fn vidro_msg(m: u32, w_: WPARAM, l: LPARAM) -> Option<LRESULT> {
             }
             return Some(LRESULT(0));
         }
-        if code != 1 || !menu_glass_on() || IsWindowVisible(menu).as_bool() {
+        if code != 1 || !menu_glass_on() || IsWindowVisible(menu).as_bool() || shell::native_for(menu, "native_menu_apps") {
             return Some(LRESULT(0)); // já visível: o pedido chegou atrasado (o menu ficou com o vidro dele)
         }
         if let Some(mut v) = st.mv.remove(&k) {

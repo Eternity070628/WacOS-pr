@@ -401,6 +401,22 @@ pub fn mesa_dock() -> Page {
         linhas.extend([size, mag, mag_size, pos, mon_row, barra_win, hide, barra, min_efeito, titulo_duplo, min_icon, anim, velocidade, ind, previa, previa_tam, previa_atraso, limites, dl, mesa_btn, pers]);
     }
     p.groups.push(g(linhas, "Dock", ""));
+    for (dev, name) in mons.iter().skip(2) {
+        let mut rows = Vec::new();
+        for (label, key) in [("Dock neste monitor", "dock_omit"), ("Barra de menus neste monitor", "barra_omit")] {
+            let read = dev.clone();
+            let write = dev.clone();
+            rows.push(toggle(label, move || !setting(key, "").split('|').any(|d| d.eq_ignore_ascii_case(&read)), move |on| {
+                let old = setting(key, "");
+                let mut devs: Vec<&str> = old.split('|').filter(|d| !d.is_empty() && !d.eq_ignore_ascii_case(&write)).collect();
+                if !on {
+                    devs.push(&write);
+                }
+                set_setting(key, &devs.join("|"));
+            }, ""));
+        }
+        p.groups.push(g(rows, name, "Estas opções filtram “Todos os monitores”. A barra de tarefas do Windows tem prioridade sobre o Dock."));
+    }
     // como no macOS 15/26 (Mesa e Dock > Área de Trabalho e Organizador Visual)
     let icons = toggle("Mostrar ícones na mesa", || setting("mesa_icones", "1") != "0", |v| set_setting("mesa_icones", if v { "1" } else { "0" }), "");
     let pers_mesa = link("Personalizar a Mesa…", || push_page("Personalizar a Mesa", personalizar_mesa), 0, 0);
@@ -1663,6 +1679,7 @@ pub fn experimental() -> Page {
         linhas.push(maxi);
     }
     linhas.push(crate::excluidas::linha());
+    linhas.push(link("Compatibilidade por app", || push_page("Compatibilidade por app", crate::excluidas::compatibility), 0xE8BB, C_GRAY));
     p.groups.push(g(linhas, "Janelas", ""));
     // o Configurações do Windows trazido para cá (w_*.rs): os links ms-settings: e a janela dele viram este Ajustes
     let mut no_lugar = flag1("Abrir este Ajustes no lugar das Configurações do Windows", "ajustes_no_lugar_windows", "0");

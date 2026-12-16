@@ -4222,7 +4222,7 @@ pub fn reserved_on(mon: HMONITOR) -> i32 {
     if prim {
         return height();
     }
-    if all_monitors() {
+    if all_monitors() && shell::mirror_on(mon, "barra_omit") {
         height_on(mon)
     } else {
         0
@@ -4275,8 +4275,23 @@ pub fn top_inset() -> i32 {
 /// quantas barras dos outros monitores faltam ou sobram (só a contagem: a posição é do WM_DISPLAYCHANGE; comparar a
 /// posição refazia as barras a cada 10 s se uma nunca batesse, e cada refazer as punha por cima de tudo: #536)
 fn monitores_mudaram() -> bool {
-    let n = unsafe { GetSystemMetrics(SM_CMONITORS) }.max(1) as usize;
-    let quer = if all_monitors() && !embaixo() { n - 1 } else { 0 };
+    let mut quer = 0usize;
+    if all_monitors() && !embaixo() {
+        if shell::setting("barra_omit", "").is_empty() {
+            quer = unsafe { GetSystemMetrics(SM_CMONITORS) }.max(1) as usize - 1;
+        } else {
+            unsafe extern "system" fn count(hm: HMONITOR, _: HDC, _: *mut RECT, lp: LPARAM) -> BOOL {
+                let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+                if GetMonitorInfoW(hm, &mut mi).as_bool() && mi.dwFlags & MONITORINFOF_PRIMARY == 0 && shell::mirror_on(hm, "barra_omit") {
+                    *(lp.0 as *mut usize) += 1;
+                }
+                TRUE
+            }
+            unsafe {
+                let _ = EnumDisplayMonitors(None, None, Some(count), LPARAM(&mut quer as *mut _ as isize));
+            }
+        }
+    }
     s().extras.len() != quer
 }
 /// uma barra em cada monitor (como no Mac)
@@ -4301,7 +4316,7 @@ pub fn displays() {
             let _ = GetMonitorInfoW(hm, &mut mi);
             (hm, mi.rcMonitor)
         });
-        let mut others: Vec<(HMONITOR, RECT)> = mons.iter().filter(|m| !m.2).map(|m| (m.0, m.1)).collect();
+        let mut others: Vec<(HMONITOR, RECT)> = mons.iter().filter(|m| !m.2 && shell::mirror_on(m.0, "barra_omit")).map(|m| (m.0, m.1)).collect();
         let baixo = embaixo();
         if !all_monitors() || baixo {
             others.clear();

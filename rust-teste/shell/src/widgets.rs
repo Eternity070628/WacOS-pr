@@ -74,6 +74,27 @@ enum Kind {
     /// Tocando Agora: a capa, a música e os botões, como na Central de Controle
     Music,
 }
+// A hidden clock must not promote the next tick to a repaint of every widget.
+fn widget_due(kind: Kind, pending: bool, all: bool, notes: bool, reminders: bool) -> bool {
+    pending || all || matches!(kind, Kind::Clock | Kind::World)
+        || (kind == Kind::Notes && notes) || (kind == Kind::Reminders && reminders)
+}
+
+#[test]
+fn covered_widgets_catch_up_independently() {
+    let mut draws = 0;
+    for second in 0..60 {
+        assert!(widget_due(Kind::Clock, true, false, false, false));
+        if widget_due(Kind::Digital, false, second == 0, false, false) {
+            draws += 1;
+        }
+    }
+    assert_eq!(draws, 1);
+    assert!(widget_due(Kind::Notes, false, false, true, false));
+    assert!(widget_due(Kind::Notes, true, false, false, false));
+    assert!(!widget_due(Kind::Notes, false, false, false, true));
+}
+
 struct Widget {
     kind: Kind,
     id: &'static str,
@@ -84,6 +105,7 @@ struct Widget {
     back: HWND,
     glass: bool,
     on: bool,
+    pending_paint: bool,
     /// casa na grade (rc: coluna da borda direita, contando da direita)
     rc: i32,
     row: i32,
@@ -91,7 +113,7 @@ struct Widget {
 }
 impl Widget {
     fn new(kind: Kind, id: &'static str, name: &'static str, w: f32, h: f32) -> Self {
-        Widget { kind, id, name, w, h, wnd: HWND::default(), back: HWND::default(), glass: false, on: true, rc: -1, row: -1, s: ui::GpuSurface::default() }
+        Widget { kind, id, name, w, h, wnd: HWND::default(), back: HWND::default(), glass: false, on: true, pending_paint: false, rc: -1, row: -1, s: ui::GpuSurface::default() }
     }
 }
 struct Move {
@@ -2673,7 +2695,6 @@ unsafe extern "system" fn timer_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
                 mud_l = m != st.mtime_lembretes;
                 st.mtime_lembretes = m;
             }
-            let mut pulou = false;
             for i in 0..st.w.len() {
                 if !st.w[i].on {
                     continue;
@@ -2685,16 +2706,12 @@ unsafe extern "system" fn timer_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
                 }
                 // o digital sem segundos só muda na virada do minuto (all)
                 let k = st.w[i].kind;
-                if all || k == Kind::Clock || k == Kind::World || (k == Kind::Notes && mud_n) || (k == Kind::Reminders && mud_l) {
-                    if covered(st.w[i].wnd, frente) {
-                        pulou = true;
-                    } else {
+                if widget_due(k, st.w[i].pending_paint, all, mud_n, mud_l) {
+                    st.w[i].pending_paint = covered(st.w[i].wnd, frente);
+                    if !st.w[i].pending_paint {
                         paint(i);
                     }
                 }
-            }
-            if pulou {
-                st.last_minute = -1; // descoberto: o próximo tique pinta todos
             }
             LRESULT(0)
         }

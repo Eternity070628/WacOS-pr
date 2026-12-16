@@ -100,6 +100,7 @@ pub const WM_APP_TAGS: u32 = WM_APP + 4;
 pub const WM_APP_MEDIA: u32 = WM_APP + 5;
 pub const WM_APP_WARMUP: u32 = WM_APP + 6;
 pub const WM_APP_INFO: u32 = WM_APP + 7;
+const WM_RELEASE_RESERVE: u32 = WM_APP + 8;
 
 // ---------------------------------------------------------------------------
 // tema (ajustes.txt, como o tahoe.cpp): Liquid Glass, Golden Gate, Leopard, cor das pastas e de destaque
@@ -1613,6 +1614,13 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
             get_info(vec![s().folder.clone()]);
             return LRESULT(0);
         }
+        WM_RELEASE_RESERVE => {
+            if release_spare(em_reserva(), IsWindowVisible(h).as_bool()) {
+                RESERVA.store(false, Ordering::Relaxed);
+                PostQuitMessage(0);
+            }
+            return LRESULT(0);
+        }
         WM_COPYDATA => {
             if l.0 != 0 {
                 return on_launch_request(&*(l.0 as *const COPYDATASTRUCT));
@@ -2339,6 +2347,18 @@ struct Launch {
 const RESERVA_TITLE: &str = "\u{200B}ArquivosReserva";
 const COPY_LAUNCH: usize = 0x4152_5156; // 'ARQV'
 static RESERVA: AtomicBool = AtomicBool::new(false);
+fn release_spare(reserve: bool, visible: bool) -> bool {
+    reserve && !visible
+}
+
+#[test]
+fn release_never_closes_a_claimed_or_visible_finder() {
+    assert!(release_spare(true, false));
+    assert!(!release_spare(true, true));
+    assert!(!release_spare(false, false));
+    assert!(!release_spare(false, true));
+}
+
 pub fn em_reserva() -> bool {
     RESERVA.load(Ordering::Relaxed)
 }
@@ -2400,7 +2420,7 @@ unsafe fn on_launch_request(cd: &COPYDATASTRUCT) -> LRESULT {
     let r = arrange();
     let _ = SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
     apply_launch(&l);
-    // a reserva já tinha desenhado a pasta dela escondida: desenha a pasta pedida ANTES de aparecer
+    // Desenha a pasta pedida antes de aparecer.
     paint();
     let _ = ShowWindow(h, SW_SHOWNORMAL);
     bring_to_front(h);
@@ -3073,10 +3093,9 @@ fn main() {
         let drop = drop::DropTarget::new(h);
         let _ = RegisterDragDrop(h, &drop);
         if em_reserva() {
-            // pronto e escondido: espera um pedido (WM_COPYDATA) e já carrega os menus
-            navigate(&known_folder(&FOLDERID_Profile), false, "", false);
-            let _ = SetWindowTextW(h, pc(&wz(RESERVA_TITLE))); // navigate troca o título; é por ele que a reserva é achada
-            paint();
+            // Don't enumerate the profile, watch it or decode thumbnails before the first request.
+            let _ = SetWindowTextW(h, pc(&wz(RESERVA_TITLE)));
+            let _ = PostMessageW(h, WM_APP_WARMUP, WPARAM(0), LPARAM(0));
             let _ = PostMessageW(h, WM_APP_WARMUP, WPARAM(0), LPARAM(0));
             eprintln!("reserva pronta");
         } else {

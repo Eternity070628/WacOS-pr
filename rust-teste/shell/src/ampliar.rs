@@ -802,7 +802,7 @@ fn under_dock() -> HWND {
 
 /// Foto da janela no retângulo `from` (tela) animando até `to`. true = a foto já está na tela (a DLL esconde a janela)
 pub fn start(h: HWND, from: RECT, to: RECT, flags: i32, bar: u32) -> bool {
-    if anim::reduce_motion() {
+    if anim::reduce_motion() || shell::native_for(h, "native_animation_apps") {
         return false; // Reduzir Movimento: muda de tamanho na hora
     }
     if !unsafe { IsWindow(h).as_bool() } || from.right <= from.left || to.right <= to.left || !ready() {
@@ -878,7 +878,7 @@ pub fn shown(h: HWND) {
 }
 /// Fechar como no Mac: a foto da janela (tirada agora, ela ainda na tela) encolhe uns 5 % e some (~0,18 s)
 pub fn fechar(h: HWND, bar: isize) -> bool {
-    if anim::reduce_motion() {
+    if anim::reduce_motion() || shell::native_for(h, "native_animation_apps") {
         return false; // Reduzir Movimento: fecha na hora
     }
     unsafe {

@@ -2166,7 +2166,7 @@ fn ajustes_mudaram() {
         *ult = Some(agora);
     }
     // barra em todos os monitores, embaixo (issue #29) ou ocultando sozinha (issue #40): refaz as barras e o Dock
-    let all = shell::setting("barra_todos_monitores", "1");
+    let all = format!("{}:{}:{}", shell::setting("barra_todos_monitores", "1"), shell::setting("barra_omit", ""), shell::setting("dock_omit", ""));
     let baixo = shell::setting("barra_embaixo", "0");
     let ocultar = shell::setting("barra_ocultar", "0") + &shell::setting("barra_ocultar_maximizada", "0"); // e o modo imersivo
     if (u.all != "?" && all != u.all) || baixo != u.baixo || (u.ocultar != "?" && ocultar != u.ocultar) {
@@ -2631,6 +2631,9 @@ unsafe extern "system" fn msg_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LR
                     apply_work_area();
                     if shell::setting("finder_reserva", "1") == "1" {
                         ensure_reserve();
+                    } else if let Ok(spare) = FindWindowW(w!("ArquivosJanela"), w!("\u{200B}ArquivosReserva")) {
+                        // Finder checks its state again when it handles this message.
+                        let _ = PostMessageW(spare, WM_APP + 8, WPARAM(0), LPARAM(0));
                     }
                     ensure_screenshot();
                 }
