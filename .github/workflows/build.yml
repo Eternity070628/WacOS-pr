@@ -1,21 +1,47 @@
-# On every commit to main: checks that WacOS builds (build.cmd plus the 32/64-bit title bar DLLs).
-# Releases are published from the author's PC with tools\publicar.ps1: the full package carries the SF fonts,
-# macOS sounds and cursor, which are not in this repository.
-name: build
+# Windows compilation and regression tests for the Rust edition.
+name: Rust Windows checks
 
 on:
   push:
     branches: [main]
+  pull_request:
+    paths:
+      - 'rust-teste/**'
+      - 'tools/**'
+      - 'instalador/**'
+      - '.github/workflows/build.yml'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  build:
+  tests:
     runs-on: windows-2022
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Unit tests
+        working-directory: rust-teste
+        # The no_std hook DLL defines its own panic handler and cannot use libtest.
+        run: cargo test --workspace --exclude wacos-gancho-teste --locked --no-fail-fast
 
-      - name: Build
-        shell: cmd
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: rustup target add i686-pc-windows-msvc
+      - name: Build unified edition
+        shell: powershell
         run: |
-          call build.cmd || exit /b 1
-          call build.cmd janelas || exit /b 1
+          $sdk = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\Include' -Directory | Sort-Object Name -Descending | Select-Object -First 1
+          if (-not $sdk) { throw 'Windows SDK is missing' }
+          $env:INCLUDE = "$sdk\um;$sdk\shared;$sdk\ucrt"
+          .\rust-teste\build-rust.ps1 -Unica
+          foreach ($file in @('WacOSShell.exe', 'WacOSWindow32.dll', 'WacOSWindow.dll')) {
+            if (-not (Test-Path ".\rust-teste\dist\WacOS-Unica\bin\$file")) { throw "Missing $file" }
+          }
