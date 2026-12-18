@@ -13,7 +13,7 @@
 #   (rust-teste\build-rust.ps1 -Unica -Versao build-N, mesma pasta Programs\WacOS e mesmo atualizador do C++) e o
 #   pacote leva os programas dela no lugar dos do C++ (a WacOSGancho.dll continua a do C++). Sem WacOS-Rust.zip e sem
 #   WacOSTroca: não há mais duas edições. O atualizador de quem tem o C++ baixa este zip e troca os programas no lugar.
-param([string]$Notas = '', [string]$RustDist = '', [switch]$SoRust, [string]$TagFixa = '')
+param([string]$Notas = '', [string]$RustDist = '', [switch]$SoRust, [string]$TagFixa = '', [string]$SigningThumbprint = '')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 Set-Location $root
@@ -66,6 +66,7 @@ if ($RustDist -and (Test-Path (Join-Path $RustDist 'WacOS-Rust.zip'))) {
 }
 
 $empArgs = @('-SemSistema', '-SemAjustes')
+if ($SigningThumbprint) { $empArgs += @('-SigningThumbprint', $SigningThumbprint) }
 if ($binPacote) { $empArgs += @('-Bin', $binPacote) }
 $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'empacotar.ps1') @empArgs *>&1 | ForEach-Object { L "$_" }
