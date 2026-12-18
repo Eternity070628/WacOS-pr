@@ -1812,7 +1812,7 @@ fn paint_clock(dc: &ID2D1DeviceContext, w_: f32, h: f32, dark: bool) {
             let (x, y) = (c.x + a.sin() * r_ * 0.78, c.y - a.cos() * r_ * 0.78);
             text(dc, &br, &i.to_string(), &num, rf(x - 12.0, y - 10.0, x + 12.0, y + 10.0), ink, CENTER, false);
         }
-        let t = GetLocalTime();
+        let (t, _) = widgets::hora_do_widget("relogio");
         let sec = t.wSecond as f32 + t.wMilliseconds as f32 / 1000.0;
         let mn = t.wMinute as f32 + sec / 60.0;
         let hr = (t.wHour % 12) as f32 + mn / 60.0;
@@ -1875,7 +1875,7 @@ fn paint_clock_leo(dc: &ID2D1DeviceContext, w_: f32, h: f32, _: bool) {
             let (x, y) = (c.x + a.sin() * r2 * 0.76, c.y - a.cos() * r2 * 0.76);
             text(dc, &br, &i.to_string(), &num, rf(x - 14.0, y - 10.0, x + 14.0, y + 10.0), ink, CENTER, false);
         }
-        let t = GetLocalTime();
+        let (t, _) = widgets::hora_do_widget("relogio");
         let mn = t.wMinute as f32 + t.wSecond as f32 / 60.0;
         let hr = (t.wHour % 12) as f32 + mn / 60.0;
         let pi = std::f32::consts::PI;
@@ -2719,6 +2719,8 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESUL
         }
         WM_TIMER => {
             if w.0 == T_TICK && st.open {
+                let t = GetLocalTime();
+                SetTimer(h, T_TICK, 1000 - u32::from(t.wMilliseconds) + 5, None);
                 paint();
             }
             if w.0 == T_ANIM {
@@ -3621,7 +3623,7 @@ pub fn toggle() {
         WIN_ANTES.store(GetForegroundWindow().0 as isize, Ordering::Relaxed);
         let _ = SetForegroundWindow(st.wnd);
         let _ = SetFocus(st.wnd);
-        SetTimer(st.wnd, T_TICK, 1000, None);
+        SetTimer(st.wnd, T_TICK, 1000 - u32::from(GetLocalTime().wMilliseconds) + 5, None);
     }
     animate();
 }

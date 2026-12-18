@@ -353,8 +353,9 @@ unsafe extern "system" fn key_hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         return LRESULT(1); // PR #339
     }
     let st = kb();
-    if w.0 == WM_KEYDOWN as usize && vk == VK_CAPITAL.0 as u32 {
-        ilha::caps_lock(); // Ilha Dinâmica: aviso do Caps Lock
+    // The low-level hook sees the initial key-down before the async state changes.
+    if down && vk == VK_CAPITAL.0 as u32 && !down_now(VK_CAPITAL) {
+        ilha::caps_lock();
     }
     let locked = bloqueio::active();
     if VOLUME_KEYS.load(Ordering::Relaxed) && !locked && !ours {

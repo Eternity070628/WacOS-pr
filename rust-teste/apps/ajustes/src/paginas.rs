@@ -722,13 +722,16 @@ fn upd_check() {
             let versao = std::fs::read_to_string(format!("{}\\versao.txt", bin_dir())).unwrap_or_default();
             u.atual = versao.trim_start_matches('\u{feff}').lines().next().unwrap_or("").trim().to_string();
             // Same order as the updater. The public manifest also works without the releases API.
-            let achou = [
+            let mut sources = [
                 ("api.github.com", "/repos/renzyxreal/WacOS/releases/latest"),
                 ("gitlab.com", "/renzyx/WacOS/-/raw/main/atualizacao.json"),
                 ("raw.githubusercontent.com", "/renzyxreal/WacOS/main/atualizacao.json"),
-            ]
-                .into_iter()
-                .filter_map(|(h, p)| comum::rede::get(h, p, "WacOS", 4 << 20))
+            ];
+            if comum::rede::prefer_gitlab() {
+                sources.swap(0, 1);
+            }
+            let achou = sources.into_iter()
+                .filter_map(|(h, p)| comum::rede::get_update(h, p, 4 << 20))
                 .find(|b| !comum::rede::json_field(&String::from_utf8_lossy(b), "tag_name").is_empty());
             match achou {
                 Some(b) => {
@@ -818,7 +821,9 @@ pub fn atualizacao() -> Page {
                 return;
             }
             if std::path::Path::new(&setup).exists() {
-                shell_open(&setup, Some("--atualizar"));
+                if !shell_open(&setup, Some("--atualizar")) {
+                    app2d::message_box(&tr("Não foi possível abrir o instalador do WacOS."), "WacOS", MB_OK | MB_ICONERROR);
+                }
                 return;
             }
             let mut c = wz(&format!("powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"{}\"", upd_script()));
@@ -834,11 +839,16 @@ pub fn atualizacao() -> Page {
     } else if u.state == 2 && u.erro.is_empty() {
         rows.push(note(&tr("O WacOS está atualizado.")));
     }
-    rows.push(button("Confere de novo no GitLab.", "Procurar Atualizações", || {
-        if let Some(u) = UPD.lock().unwrap().as_mut() {
-            u.state = 0;
+    let mut check = button("Consultar as fontes de atualização do WacOS", "Procurar Atualizações", || {
+        if !crate::modo_foto() {
+            upd_check();
+            rebuild();
         }
-        rebuild();
+    }, "");
+    check.enabled = u.state != 1;
+    rows.push(check);
+    rows.push(toggle("Consultar primeiro o espelho oficial no GitLab", || setting("atualizacao_gitlab_primeiro", "0") == "1", |on| {
+        set_setting("atualizacao_gitlab_primeiro", if on { "1" } else { "0" });
     }, ""));
     p.groups.push(g(rows, "Atualização do WacOS", ""));
     let (a, b) = set_toggle("avisar_atualizacao", "1");
@@ -1079,6 +1089,52 @@ fn abrir_com(label: &str, exe: &'static str) -> Option<Row> {
         }
     }, "Em todo o Windows. Ao ligar, o Windows pede para confirmar o app padrão."))
 }
+fn diagnostic_counts(log: &str) -> [usize; 4] {
+    let mut counts = [0; 4];
+    for line in log.lines() {
+        let Some((_, event)) = line.split_once(' ') else { continue };
+        for (i, prefix) in ["erro:", "atualização:", "diag recursos:", "quick look:"].iter().enumerate() {
+            if event.starts_with(prefix) {
+                counts[i] += 1;
+                break;
+            }
+        }
+    }
+    counts
+}
+
+#[test]
+fn diagnostic_export_only_counts_known_events() {
+    let log = "10:01:00 quick look: C:\\Users\\Private\\file.mp4\n10:01:01 https://example.com/token?secret=1\n10:01:02 atualização: error\n10:01:03 unrecognized";
+    assert_eq!(diagnostic_counts(log), [0, 1, 0, 1]);
+}
+
+fn export_diagnostics() {
+    use std::io::{Read, Seek, SeekFrom};
+    if crate::modo_foto() {
+        return;
+    }
+    let Some(path) = app2d::pick_file(true, &[("WacOS", "*.txt")], Some("txt"), Some("WacOS-diagnostics.txt")) else { return };
+    let write = || -> std::io::Result<()> {
+        let mut data = Vec::new();
+        let mut file = std::fs::File::open(std::path::Path::new(&bin_dir()).join("shell.log"))?;
+        let start = file.metadata()?.len().saturating_sub(256 * 1024);
+        file.seek(SeekFrom::Start(start))?;
+        file.take(256 * 1024).read_to_end(&mut data)?;
+        let log = String::from_utf8_lossy(&data);
+        let log = if start == 0 { &log } else { log.split_once('\n').map_or("", |(_, tail)| tail) };
+        let [errors, updates, resources, preview] = diagnostic_counts(log);
+        let is_build = |tag: &str| comum::versao::build(tag).is_some();
+        let version = std::fs::read_to_string(std::path::Path::new(&bin_dir()).join("versao.txt")).unwrap_or_default();
+        let tag = version.trim_start_matches('\u{feff}').lines().next().filter(|tag| is_build(tag)).unwrap_or("unknown");
+        let result = format!("WacOS diagnostics v1\nbuild={tag}\nsource=last 256 KiB of shell log\nerrors={errors}\nupdate_events={updates}\nresource_reports={resources}\nquick_look_events={preview}\n");
+        comum::ajustes::gravar_texto_atomico(std::path::Path::new(&path), result.as_bytes())
+    };
+    if write().is_err() {
+        app2d::message_box(&tr("Não foi possível exportar o diagnóstico."), "WacOS", MB_OK | MB_ICONERROR);
+    }
+}
+
 pub fn geral() -> Page {
     general_page(crate::personal_layout())
 }
@@ -1173,6 +1229,9 @@ fn general_page(personal: bool) -> Page {
     p.groups.push(g(padrao, "Apps Padrão", ""));
     p.groups.push(g(vec![
         toggle("Abrir ao entrar no Windows", shell_auto_start_cached, set_shell_auto_start_async, ""),
+        toggle("Executar o Shell como administrador", || setting("executar_admin", "0") == "1", |on| {
+            set_setting("executar_admin", if on { "1" } else { "0" });
+        }, "Vale na próxima abertura. Atalhos em apps elevados precisam da tarefa WacOS-Admin. Com a opção desligada, abra o WacOS pelo Menu Iniciar normal."),
         toggle("Manter o Finder pronto em segundo plano", || setting("finder_reserva", "1") == "1", |on| set_setting("finder_reserva", if on { "1" } else { "0" }), "Desative para liberar a memória da janela de reserva. As pastas podem demorar mais para abrir."),
         // pedido no Discord (04/12): cada pasta abre na visão em que foi deixada (o Finder lê na hora)
         toggle("Lembrar a visão de cada pasta no Finder", || setting("finder_vista_por_pasta", "0") == "1", |on| set_setting("finder_vista_por_pasta", if on { "1" } else { "0" }), "Ícones, lista, colunas ou galeria, por pasta. As pastas sem escolha abrem na visão padrão."),
@@ -1202,6 +1261,8 @@ fn general_page(personal: bool) -> Page {
         button("Parar de usar o WacOS", "Desligar…", turn_shell_off, "Fecha o Shell e devolve a barra de tarefas e o Explorador do Windows"),
     ], "WacOS", "Só o Dock e a barra de menus: a área de trabalho, as pastas, o Alt+Tab, a tecla Windows, a captura de tela e as barras de título ficam com o Windows."));
     p.groups.push(crate::backup::group());
+    p.groups.push(g(vec![button("Diagnóstico do WacOS", "Exportar diagnóstico…", export_diagnostics,
+        "Salva a versão e contagens de eventos recentes. O texto do registro fica no computador.")], "Diagnóstico do WacOS", ""));
     let _ = set_shell_do_windows;
     p
 }

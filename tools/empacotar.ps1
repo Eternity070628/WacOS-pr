@@ -9,7 +9,7 @@
 # -SoRust); o resto (ícones do sistema, ícones, sons, fontes, cursor, scripts) continua vindo daqui
 # -AuthUX: a pasta pronta da tela de bloqueio do Mac (EXPERIMENTAL, build-63): vai em tools\authux e os Ajustes
 # (Experimental) só mostram a opção quando ela existe. Padrão: Documents\AuthUX\dist-wacos, se existir.
-param([switch]$SemAjustes, [switch]$SemSistema, [switch]$Atualizacao, [string]$Zip = '', [string]$Bin = '', [string]$AuthUX = '')
+param([switch]$SemAjustes, [switch]$SemSistema, [switch]$Atualizacao, [string]$Zip = '', [string]$Bin = '', [string]$AuthUX = '', [string]$SigningThumbprint = '')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $binCpp = Join-Path $root 'bin'
@@ -120,6 +120,19 @@ Copy-Item "$root\instalador\*" $pkg
 Copy-Item "$root\LICENSE" "$pkg\LICENSE.txt"  # a licença vai junto com o pacote (não redistribuir)
 # o instalador único (instalar, atualizar, desinstalar), na raiz do pacote: é o que a pessoa abre
 if (Test-Path "$bin\WacOSSetup.exe") { Copy-Item "$bin\WacOSSetup.exe" "$pkg\WacOSSetup.exe" } else { Write-Host 'faltando: bin\WacOSSetup.exe' }
+if ($SigningThumbprint) {
+    $thumbprint = $SigningThumbprint.Trim()
+    if ($thumbprint -cnotmatch '\A[0-9a-fA-F]{40}\z') { throw 'Expected a 40-character code-signing certificate thumbprint.' }
+    $signTool = (Get-Command signtool.exe -CommandType Application -ErrorAction Stop).Source
+    $binaries = @(Get-ChildItem "$pkg\bin" -File | Where-Object Extension -in '.exe', '.dll')
+    $binaries += Get-Item -LiteralPath (Join-Path $pkg 'WacOSSetup.exe') -ErrorAction Stop
+    foreach ($file in $binaries) {
+        & $signTool sign /sha1 $thumbprint /fd SHA256 /tr 'https://timestamp.digicert.com' /td SHA256 $file.FullName
+        if ($LASTEXITCODE -ne 0) { throw "Signing failed: $($file.Name)" }
+        & $signTool verify /pa $file.FullName
+        if ($LASTEXITCODE -ne 0) { throw "Signature verification failed: $($file.Name)" }
+    }
+}
 if (Test-Path $zip) { Remove-Item $zip }
 
 # nada do pacote leva o nome da conta do Windows (o /DEBUG gravava o caminho do .pdb no WacOSShell.exe):
