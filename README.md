@@ -201,10 +201,24 @@ If the fonts, alert sounds or Tahoe cursor are missing (for example, in a packag
 sounds from [extratone/macOSsystemsounds](https://github.com/extratone/macOSsystemsounds), and the cursor from its
 DeviantArt page, which you download yourself.
 
-WacOS installs for your user only (no administrator rights) in `%LOCALAPPDATA%\Programs\WacOS`.
+WacOS installs per user in `%LOCALAPPDATA%\Programs\WacOS`. To use the shell with standard user rights,
+turn off **Run the shell as administrator** in System Settings → General, then exit and open WacOS from Start.
+When launching from a standard user session, `WacOSShell.exe --sem-admin` also skips automatic elevation for that launch.
+Windows reserves global keyboard hooks over elevated apps for elevated processes. The optional **WacOS-Admin**
+scheduled task enables that integration. Windows may also prompt separately if you enable DWM window corners.
 Everything it changes is logged in `instalacao.log` there. To uninstall, use **Settings > Apps > Installed apps >
 WacOS > Uninstall** (or open `WacOSSetup.exe` again). The old `instalar.cmd` / `desinstalar.cmd` scripts are still in
 the package for advanced use.
+
+For an offline update, verify and extract an official release archive. Run the currently installed
+`WacOSSetup.exe --atualizar-offline "<extracted folder containing bin>"`. To install an older build,
+use `--voltar-offline` and confirm the version change. Setup uses the existing file backup and recovery
+path. Keep a copy of your settings if the older build uses a different format.
+
+In **General → Software Update**, turn on the official GitLab mirror preference to try it before GitHub.
+If your network requires a separate HTTP proxy for updates, set the user environment variable
+`WACOS_UPDATE_PROXY` to a hostname or IPv4 address and port such as `proxy.example:8080`. Reopen WacOS
+and Setup to pick up the variable. HTTPS certificate and package hash checks still apply.
 
 - Quit WacOS: `Ctrl+Alt+Shift+F12`. Emergency exit (brings Explorer back): `Ctrl+Alt+Shift+F11`.
 
@@ -296,13 +310,21 @@ records what was changed, how it was checked and what wasn't. Some of the checks
   down to a few milliseconds.
 - **Reported bugs** from Reddit, GitLab and Discord are reproduced when possible (videos help a lot!).
 
+### Cursor stutter with real glass
+
+If cursor motion stutters while the WacOS desktop has focus in Tahoe or Golden Gate, try turning off
+**Real Glass (refraction)** in System Settings. This leaves the frosted glass style available.
+On AMD systems with FreeSync enabled, you can also turn off AMD FreeSync in the driver profile for
+`WacOSShell.exe` and keep it enabled for games. Both workarounds were reported in
+[issue #425](https://github.com/renzyxreal/WacOS/issues/425).
+
 Known limits: apps running as administrator can't get the Mac title bar from a shell that isn't elevated, and the
 first install of build-18 or later needs one sign-out so the new title bar loader takes over.
 
 ## Roadmap
 
 - **Dynamic Island**: more activities (inspired by [Atoll](https://github.com/Ebullioscopic/Atoll); no code copied).
-- **Signed releases**, so antivirus heuristics stop flagging the installer scripts.
+- **Release signing.** The maintainer can pass `-SigningThumbprint` to `tools\publicar.ps1` from a Windows SDK developer shell. It signs the packaged executables and DLLs with the selected certificate from the current user's certificate store and verifies them before publication.
 - Your idea? [Open an issue](https://gitlab.com/renzyx/WacOS/-/issues).
 
 ## Support the project
