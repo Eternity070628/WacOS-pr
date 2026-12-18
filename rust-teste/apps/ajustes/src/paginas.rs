@@ -1079,6 +1079,52 @@ fn abrir_com(label: &str, exe: &'static str) -> Option<Row> {
         }
     }, "Em todo o Windows. Ao ligar, o Windows pede para confirmar o app padrão."))
 }
+fn diagnostic_counts(log: &str) -> [usize; 4] {
+    let mut counts = [0; 4];
+    for line in log.lines() {
+        let Some((_, event)) = line.split_once(' ') else { continue };
+        for (i, prefix) in ["erro:", "atualização:", "diag recursos:", "quick look:"].iter().enumerate() {
+            if event.starts_with(prefix) {
+                counts[i] += 1;
+                break;
+            }
+        }
+    }
+    counts
+}
+
+#[test]
+fn diagnostic_export_only_counts_known_events() {
+    let log = "10:01:00 quick look: C:\\Users\\Private\\file.mp4\n10:01:01 https://example.com/token?secret=1\n10:01:02 atualização: error\n10:01:03 unrecognized";
+    assert_eq!(diagnostic_counts(log), [0, 1, 0, 1]);
+}
+
+fn export_diagnostics() {
+    use std::io::{Read, Seek, SeekFrom};
+    if crate::modo_foto() {
+        return;
+    }
+    let Some(path) = app2d::pick_file(true, &[("WacOS", "*.txt")], Some("txt"), Some("WacOS-diagnostics.txt")) else { return };
+    let write = || -> std::io::Result<()> {
+        let mut data = Vec::new();
+        let mut file = std::fs::File::open(data_path("shell.log"))?;
+        let start = file.metadata()?.len().saturating_sub(256 * 1024);
+        file.seek(SeekFrom::Start(start))?;
+        file.take(256 * 1024).read_to_end(&mut data)?;
+        let log = String::from_utf8_lossy(&data);
+        let log = if start == 0 { &log } else { log.split_once('\n').map_or("", |(_, tail)| tail) };
+        let [errors, updates, resources, preview] = diagnostic_counts(log);
+        let is_build = |tag: &str| comum::versao::build(tag).is_some();
+        let version = std::fs::read_to_string(std::path::Path::new(&bin_dir()).join("versao.txt")).unwrap_or_default();
+        let tag = version.trim_start_matches('\u{feff}').lines().next().filter(|tag| is_build(tag)).unwrap_or("unknown");
+        let result = format!("WacOS diagnostics v1\nbuild={tag}\nsource=last 256 KiB of shell log\nerrors={errors}\nupdate_events={updates}\nresource_reports={resources}\nquick_look_events={preview}\n");
+        comum::ajustes::gravar_texto_atomico(std::path::Path::new(&path), result.as_bytes())
+    };
+    if write().is_err() {
+        app2d::message_box(&tr("Não foi possível exportar o diagnóstico."), "WacOS", MB_OK | MB_ICONERROR);
+    }
+}
+
 pub fn geral() -> Page {
     general_page(crate::personal_layout())
 }
@@ -1202,6 +1248,8 @@ fn general_page(personal: bool) -> Page {
         button("Parar de usar o WacOS", "Desligar…", turn_shell_off, "Fecha o Shell e devolve a barra de tarefas e o Explorador do Windows"),
     ], "WacOS", "Só o Dock e a barra de menus: a área de trabalho, as pastas, o Alt+Tab, a tecla Windows, a captura de tela e as barras de título ficam com o Windows."));
     p.groups.push(crate::backup::group());
+    p.groups.push(g(vec![button("Diagnóstico do WacOS", "Exportar diagnóstico…", export_diagnostics,
+        "Salva a versão e contagens de eventos recentes. O texto do registro fica no computador.")], "Diagnóstico do WacOS", ""));
     let _ = set_shell_do_windows;
     p
 }
