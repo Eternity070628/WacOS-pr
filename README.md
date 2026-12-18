@@ -302,7 +302,7 @@ first install of build-18 or later needs one sign-out so the new title bar loade
 ## Roadmap
 
 - **Dynamic Island**: more activities (inspired by [Atoll](https://github.com/Ebullioscopic/Atoll); no code copied).
-- **Signed releases**, so antivirus heuristics stop flagging the installer scripts.
+- **Release signing.** The maintainer can pass `-SigningThumbprint` to `tools\publicar.ps1` from a Windows SDK developer shell. It signs the packaged executables and DLLs with the selected certificate from the current user's certificate store and verifies them before publication.
 - Your idea? [Open an issue](https://gitlab.com/renzyx/WacOS/-/issues).
 
 ## Support the project
