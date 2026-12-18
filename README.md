@@ -206,6 +206,11 @@ Everything it changes is logged in `instalacao.log` there. To uninstall, use **S
 WacOS > Uninstall** (or open `WacOSSetup.exe` again). The old `instalar.cmd` / `desinstalar.cmd` scripts are still in
 the package for advanced use.
 
+For an offline update, verify and extract an official release archive. Run the currently installed
+`WacOSSetup.exe --atualizar-offline "<extracted folder containing bin>"`. To install an older build,
+use `--voltar-offline` and confirm the version change. Setup uses the existing file backup and recovery
+path. Keep a copy of your settings if the older build uses a different format.
+
 - Quit WacOS: `Ctrl+Alt+Shift+F12`. Emergency exit (brings Explorer back): `Ctrl+Alt+Shift+F11`.
 
 ### Use only the apps, or only the title bars
