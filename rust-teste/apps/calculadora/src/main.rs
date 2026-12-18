@@ -439,16 +439,15 @@ fn func(f: &str, x: f64) -> f64 {
     let rad = a().rad;
     let to_rad = if rad { 1.0 } else { PI / 180.0 };
     let from_rad = if rad { 1.0 } else { 180.0 / PI };
-    let mut r = match f {
+    if !rad {
+        if let Some(result) = degree_axis(f, x) {
+            return result;
+        }
+    }
+    match f {
         "sin" => (x * to_rad).sin(),
         "cos" => (x * to_rad).cos(),
-        "tan" => {
-            if !rad && (x.abs() - 90.0) % 180.0 == 0.0 {
-                f64::NAN
-            } else {
-                (x * to_rad).tan()
-            }
-        }
+        "tan" => (x * to_rad).tan(),
         "asin" => x.asin() * from_rad,
         "acos" => x.acos() * from_rad,
         "atan" => x.atan() * from_rad,
@@ -478,11 +477,39 @@ fn func(f: &str, x: f64) -> f64 {
         "⁻¹" => 1.0 / x,
         "%" => x / 100.0,
         _ => f64::NAN,
-    };
-    if r.is_finite() && r.abs() < 1e-15 {
-        r = 0.0;
     }
-    r
+}
+
+fn degree_axis(function: &str, value: f64) -> Option<f64> {
+    let turns = value % 360.0;
+    let axis = match turns.abs() {
+        0.0 => (0.0, 1.0),
+        90.0 => (1.0, 0.0),
+        180.0 => (0.0, -1.0),
+        270.0 => (-1.0, 0.0),
+        _ => return None,
+    };
+    let sin = axis.0 * if turns < 0.0 { -1.0 } else { 1.0 };
+    let cos = axis.1;
+    match function {
+        "sin" => Some(sin),
+        "cos" => Some(cos),
+        "tan" if cos == 0.0 => Some(f64::NAN),
+        "tan" => Some(0.0),
+        _ => None,
+    }
+}
+
+#[test]
+fn keeps_small_scientific_results_and_exact_degree_axes() {
+    assert_eq!(degree_axis("sin", 180.0), Some(0.0));
+    assert_eq!(degree_axis("sin", -90.0), Some(-1.0));
+    assert_eq!(degree_axis("cos", 270.0), Some(0.0));
+    assert!(degree_axis("tan", 450.0).unwrap().is_nan());
+    assert!(degree_axis("sin", -1e-20).is_none());
+    assert!(func("exp10", -20.0) > 0.0);
+    assert!(func("²", 1e-10) > 0.0);
+    assert!(func("sin", -1e-20) < 0.0);
 }
 fn yroot(x: f64, y: f64) -> f64 {
     if x < 0.0 && y.abs() % 2.0 == 1.0 {

@@ -116,6 +116,8 @@
 { L"Calendários adicionais e relógios de outros fusos", L"Additional calendars and clocks for other time zones" },
 { L"Idioma de exibição do Windows", L"Windows display language" },
 { L"Idiomas preferidos", L"Preferred languages" },
+{ L"Consultar as fontes de atualização do WacOS", L"Check the WacOS update sources" },
+{ L"Não foi possível abrir o instalador do WacOS.", L"Could not open WacOS Setup." },
 { L"Adicionar idiomas e trocar o idioma de exibição do Windows (pode pedir para sair da sessão)", L"Add languages and change the Windows display language (may require signing out)" },
 { L"Idioma do Windows", L"Windows Language" },
 { L"O idioma do WacOS fica em Geral.", L"The WacOS language is in General." },

@@ -116,6 +116,8 @@
 { L"Calendários adicionais e relógios de outros fusos", L"附加日历和其他时区的时钟" },
 { L"Idioma de exibição do Windows", L"Windows 显示语言" },
 { L"Idiomas preferidos", L"首选语言" },
+{ L"Consultar as fontes de atualização do WacOS", L"检查 WacOS 更新源" },
+{ L"Não foi possível abrir o instalador do WacOS.", L"无法打开 WacOS 安装程序。" },
 { L"Adicionar idiomas e trocar o idioma de exibição do Windows (pode pedir para sair da sessão)", L"添加语言并更改 Windows 显示语言(可能需要注销)" },
 { L"Idioma do Windows", L"Windows 语言" },
 { L"O idioma do WacOS fica em Geral.", L"WacOS 的语言位于“通用”中。" },

@@ -818,7 +818,9 @@ pub fn atualizacao() -> Page {
                 return;
             }
             if std::path::Path::new(&setup).exists() {
-                shell_open(&setup, Some("--atualizar"));
+                if !shell_open(&setup, Some("--atualizar")) {
+                    app2d::message_box(&tr("Não foi possível abrir o instalador do WacOS."), "WacOS", MB_OK | MB_ICONERROR);
+                }
                 return;
             }
             let mut c = wz(&format!("powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"{}\"", upd_script()));
@@ -834,12 +836,14 @@ pub fn atualizacao() -> Page {
     } else if u.state == 2 && u.erro.is_empty() {
         rows.push(note(&tr("O WacOS está atualizado.")));
     }
-    rows.push(button("Confere de novo no GitLab.", "Procurar Atualizações", || {
-        if let Some(u) = UPD.lock().unwrap().as_mut() {
-            u.state = 0;
+    let mut check = button("Consultar as fontes de atualização do WacOS", "Procurar Atualizações", || {
+        if !crate::modo_foto() {
+            upd_check();
+            rebuild();
         }
-        rebuild();
-    }, ""));
+    }, "");
+    check.enabled = u.state != 1;
+    rows.push(check);
     p.groups.push(g(rows, "Atualização do WacOS", ""));
     let (a, b) = set_toggle("avisar_atualizacao", "1");
     let (a2, b2) = set_toggle("atualizacao_automatica", "0");
