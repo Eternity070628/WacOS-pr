@@ -862,7 +862,7 @@ fn cities() -> Vec<CityTz> {
 }
 /// a hora do Relógio e do Relógio Digital e o nome da cidade escolhida no menu (widget.<id>.cidade=Nome|fuso); sem
 /// cidade, a hora do PC e o nome vazio
-fn hora_do_widget(id: &str) -> (SYSTEMTIME, String) {
+pub(crate) fn hora_do_widget(id: &str) -> (SYSTEMTIME, String) {
     let (utc, local) = unsafe { (GetSystemTime(), GetLocalTime()) };
     let v = shell::setting(&format!("widget.{id}.cidade"), "");
     match v.split_once('|').and_then(|(n, tz)| Some((n, time_in(tz, &utc)?))) {

@@ -1534,7 +1534,13 @@ fn http_get(host: &str, path: &str, accept: &str, out_file: Option<&str>, prog_:
     let mut body = Vec::new();
     HTTP_CODE.store(0, Ordering::SeqCst);
     unsafe {
-        let s = WinHttpOpen(w!("WacOS-Setup/1.0"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0);
+        let proxy = comum::rede::update_proxy();
+        if proxy.as_deref().is_some_and(|p| !comum::rede::valid_update_proxy(p)) {
+            return body;
+        }
+        let proxy = proxy.as_deref().map(wz);
+        let access = if proxy.is_some() { WINHTTP_ACCESS_TYPE_NAMED_PROXY } else { WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY };
+        let s = WinHttpOpen(w!("WacOS-Setup/1.0"), access, proxy.as_deref().map(pc).unwrap_or(PCWSTR::null()), PCWSTR::null(), 0);
         if s.is_null() {
             return body;
         }
@@ -1693,7 +1699,11 @@ fn check_github() {
     ];
     let mut j = String::new();
     let mut origem = "";
-    for (host, path, orig) in FONTES {
+    let mut sources = FONTES;
+    if comum::rede::prefer_gitlab() {
+        sources.swap(0, 1);
+    }
+    for (host, path, orig) in sources {
         let b = String::from_utf8_lossy(&http_get(host, path, "application/json", None, &|_, _| {})).to_string();
         if json_str(&b, "tag_name", 0).is_some_and(|x| !x.0.is_empty()) {
             j = b;
@@ -2091,13 +2101,33 @@ fn stop_after_failed_relaunch(exe: &str) -> bool {
     request_close_pids(&ids);
     wait_gone(&name, 5000)
 }
+// Only an explicit offline action may request a downgrade.
+static LOCAL_ROLLBACK: AtomicBool = AtomicBool::new(false);
+
+fn allowed_local_build(candidate: &str, installed: &str, rollback: bool) -> bool {
+    match (comum::versao::build(candidate), comum::versao::build(installed)) {
+        (Some(new), Some(old)) => if rollback { new < old } else { new > old },
+        _ => false,
+    }
+}
+
+#[test]
+fn offline_rollback_requires_an_explicit_older_build() {
+    assert!(allowed_local_build("build-71", "build-70", false));
+    assert!(!allowed_local_build("build-70", "build-71", false));
+    assert!(allowed_local_build("build-70", "build-71", true));
+    assert!(!allowed_local_build("build-071", "build-71", true));
+    assert!(!allowed_local_build("unknown", "build-71", true));
+}
+
 fn apply_update(root: &str) -> bool {
     if !valid_extraction(root) {
         fail(&t("A pasta bin do pacote está incompleta ou inválida. A instalação atual não foi alterada.", "The package's bin folder is incomplete or invalid. The current installation was not changed."));
         return false;
     }
     let dest = p().dest.clone();
-    if !comum::versao::newer(&version_of(root), &version_of(&dest)) {
+    let rollback = LOCAL_ROLLBACK.load(Ordering::Relaxed);
+    if !allowed_local_build(&version_of(root), &version_of(&dest), rollback) {
         fail(&t("O pacote não é mais novo que a instalação atual.", "The package is not newer than the installed build."));
         return false;
     }
@@ -3302,8 +3332,11 @@ fn main() {
     if let Some(c) = arg_after(&args, "--idioma") {
         set_lang(comum::idioma::from_code(&c));
     }
-    let want_uninst = args.contains("--desinstalar");
-    let want_update = args.contains("--atualizar");
+    // Run the installed Setup to reuse the update transaction even with an older package.
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let offline = argv.first().is_some_and(|arg| matches!(arg.as_str(), "--atualizar-offline" | "--voltar-offline"));
+    let want_uninst = !offline && args.contains("--desinstalar");
+    let want_update = !offline && args.contains("--atualizar");
     let teste = args.contains("--foto") || args.contains("--diagnostico");
     // desinstalar rodando de dentro da pasta que vai ser apagada: uma cópia no TEMP faz o trabalho
     if want_uninst && me.to_lowercase().starts_with(&format!("{dest}\\").to_lowercase()) {
@@ -3355,6 +3388,29 @@ fn main() {
         a().flow = Flow::Uninstall;
         a().page = Page::Uninst;
         a().force_uninstall_only = true;
+    } else if offline {
+        a().flow = Flow::Update;
+        let back = argv[0] == "--voltar-offline";
+        let root = argv.get(1).filter(|_| argv.len() == 2).and_then(|dir| std::fs::canonicalize(dir).ok());
+        let destination = std::fs::canonicalize(&dest).ok();
+        let valid = root.as_ref().zip(destination.as_ref()).is_some_and(|(dir, dest)| {
+            !dir.starts_with(dest) && !dest.starts_with(dir) && valid_extraction(&dir.to_string_lossy())
+            && allowed_local_build(&version_of(&dir.to_string_lossy()), &version_of(&dest), back)
+        });
+        if !installed || !valid {
+            fail(&t("Selecione uma pasta extraída de uma versão diferente do WacOS.", "Choose an extracted WacOS package with a different build."));
+            done(false);
+            a().page = Page::Done;
+        } else {
+            let root = root.unwrap().to_string_lossy().into_owned();
+            let question = format!("{} {} → {}?", t("Usar o pacote local e trocar a versão de", "Use the local package to change the version from"), version_of(&dest), version_of(&root));
+            if app2d::message_box(&question, "WacOS Setup", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES {
+                return;
+            }
+            LOCAL_ROLLBACK.store(back, Ordering::Relaxed);
+            p().src = root;
+            a().page = Page::Work;
+        }
     } else if want_update {
         start_check();
     } else if installed {
@@ -3475,6 +3531,14 @@ fn main() {
         };
         a().hwnd = h;
         app2d::s().wnd = h;
+        if offline && a().page == Page::Work {
+            start_work(|| {
+                let src = p().src.clone();
+                let ok = apply_update(&src);
+                LOCAL_ROLLBACK.store(false, Ordering::Relaxed);
+                done(ok);
+            });
+        }
         let mg = MARGINS { cxLeftWidth: 0, cxRightWidth: 0, cyTopHeight: 1, cyBottomHeight: 0 };
         let _ = DwmExtendFrameIntoClientArea(h, &mg);
         let corner = 2u32;

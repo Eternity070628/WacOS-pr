@@ -1091,6 +1091,36 @@ unsafe extern "system" fn quadro_saiu(code: i32, w: WPARAM, l: LPARAM) -> LRESUL
     }
     CallNextHookEx(None, code, w, l)
 }
+fn light_frame_step(refresh_hz: f64) -> u32 {
+    if refresh_hz > 75.0 { (refresh_hz / 60.0).round() as u32 } else { 1 }
+}
+
+fn monitor_refresh(hwnd: HWND) -> Option<f64> {
+    unsafe {
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFOEXW::default();
+        info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+        if !GetMonitorInfoW(monitor, &mut info.monitorInfo).as_bool() {
+            return None;
+        }
+        let mut mode = DEVMODEW::default();
+        mode.dmSize = std::mem::size_of::<DEVMODEW>() as u16;
+        if EnumDisplaySettingsW(PCWSTR(info.szDevice.as_ptr()), ENUM_CURRENT_SETTINGS, &mut mode).as_bool()
+            && (24..=1000).contains(&mode.dmDisplayFrequency)
+        {
+            return Some(f64::from(mode.dmDisplayFrequency));
+        }
+        None
+    }
+}
+
+#[test]
+fn light_frame_step_uses_the_target_refresh_rate() {
+    for (rate, step) in [(60.0, 1), (75.0, 1), (120.0, 2), (144.0, 2), (240.0, 4)] {
+        assert_eq!(light_frame_step(rate), step);
+    }
+}
+
 /// quadros no ritmo do monitor: enquanto `on`, manda `msg` para `hwnd` a cada atualização da tela
 pub fn frame_clock(hwnd: HWND, msg: u32, on: bool) {
     if em_foto() || hwnd.0.is_null() {
@@ -1144,20 +1174,23 @@ pub fn frame_clock(hwnd: HWND, msg: u32, on: bool) {
             let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
             let (mut since, mut frames, mut vsync, mut passo) = (GetTickCount(), 0u32, 0u32, 1u32);
             // modo leve: numa tela rápida, um quadro a cada `passo` da tela (~60 por segundo)
+            let h = HWND(c.hwnd as *mut c_void);
             let mede_passo = |passo: &mut u32| {
+                if let Some(hz) = monitor_refresh(h) {
+                    *passo = light_frame_step(hz);
+                    return;
+                }
                 *passo = 1;
                 let mut ti = DWM_TIMING_INFO { cbSize: std::mem::size_of::<DWM_TIMING_INFO>() as u32, ..Default::default() };
                 if DwmGetCompositionTimingInfo(HWND::default(), &mut ti).is_ok() && ti.rateRefresh.uiDenominator != 0 {
                     let hz = ti.rateRefresh.uiNumerator as f64 / ti.rateRefresh.uiDenominator as f64;
-                    if hz > 75.0 {
-                        *passo = (hz / 60.0).round() as u32;
-                    }
+                    *passo = light_frame_step(hz);
                 }
             };
             if crate::leve::ativo() {
                 mede_passo(&mut passo);
             }
-            let h = HWND(c.hwnd as *mut c_void);
+            let mut last_measure = GetTickCount();
             loop {
                 if !c.on.load(Ordering::Relaxed) {
                     WaitForSingleObject(HANDLE(c.wake as *mut c_void), INFINITE);
@@ -1175,8 +1208,17 @@ pub fn frame_clock(hwnd: HWND, msg: u32, on: bool) {
                 if !c.on.load(Ordering::Relaxed) {
                     continue;
                 }
+                let now = GetTickCount();
+                if now.wrapping_sub(last_measure) >= 1500 {
+                    last_measure = now;
+                    if crate::leve::ativo() {
+                        mede_passo(&mut passo);
+                    } else {
+                        passo = 1;
+                    }
+                }
                 if passo > 1 {
-                    vsync += 1;
+                    vsync = vsync.wrapping_add(1).max(1);
                     if (vsync - 1) % passo != 0 {
                         continue; // modo leve: pula este quadro da tela
                     }
