@@ -13,11 +13,11 @@
 #   (rust-teste\build-rust.ps1 -Unica -Versao build-N, mesma pasta Programs\WacOS e mesmo atualizador do C++) e o
 #   pacote leva os programas dela no lugar dos do C++ (a WacOSGancho.dll continua a do C++). Sem WacOS-Rust.zip e sem
 #   WacOSTroca: não há mais duas edições. O atualizador de quem tem o C++ baixa este zip e troca os programas no lugar.
-param([string]$Notas = '', [string]$RustDist = '', [switch]$SoRust, [string]$TagFixa = '')
+param([string]$Notas = '', [string]$RustDist = '', [switch]$SoRust, [string]$TagFixa = '', [string]$SigningThumbprint = '')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 Set-Location $root
-$repo = 'renzyxx/WacOS'
+$repo = 'renzyxreal/WacOS'
 $log = Join-Path $root 'dist\publicar.log'
 function L($s) { $s | Tee-Object -FilePath $log -Append | Write-Host }
 New-Item -ItemType Directory -Force (Join-Path $root 'dist') | Out-Null
@@ -35,7 +35,7 @@ Set-Content -Encoding utf8 (Join-Path $root 'bin\versao.txt') @($tag, $sha, (Get
 $binPacote = ''
 $rustZip = $null
 if ($SoRust) {
-    $rt = Join-Path $root '.claude\worktrees\rust-port-teste-23da8b\rust-teste'
+    $rt = Join-Path $root 'rust-teste'
     if (-not (Test-Path (Join-Path $rt 'build-rust.ps1'))) { L 'ERRO: worktree do Rust não encontrado'; exit 1 }
     L "edição única em Rust: compilando ($tag)..."
     # o cargo escreve o progresso na saída de erro: com 'Stop' isso derrubava a publicação no meio
@@ -66,12 +66,21 @@ if ($RustDist -and (Test-Path (Join-Path $RustDist 'WacOS-Rust.zip'))) {
 }
 
 $empArgs = @('-SemSistema', '-SemAjustes')
+if ($SigningThumbprint) {
+    if ($tag -cnotmatch '\Abuild-[0-9]+(?:\.[0-9]+)?\z') { throw 'Invalid tag for the signed package.' }
+    $signedZip = Join-Path $root "dist\WacOS-$tag.zip"
+    $empArgs += @('-SigningThumbprint', $SigningThumbprint, '-Zip', $signedZip)
+}
 if ($binPacote) { $empArgs += @('-Bin', $binPacote) }
 $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'empacotar.ps1') @empArgs *>&1 | ForEach-Object { L "$_" }
 $codigoEmp = $LASTEXITCODE; $ErrorActionPreference = $eap
 if ($codigoEmp -ne 0) { L 'ERRO: o empacotar.ps1 falhou'; exit 1 }  # senão subia o zip mais recente, de outra rodada
-$zip = Get-ChildItem (Join-Path $root 'dist') -Filter 'WacOS-*.zip' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+$zip = if ($SigningThumbprint) {
+    Get-Item -LiteralPath $signedZip -ErrorAction Stop
+} else {
+    Get-ChildItem (Join-Path $root 'dist') -Filter 'WacOS-*.zip' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+}
 if (-not $zip) { L 'ERRO: o pacote não foi gerado'; exit 1 }
 
 if (-not $Notas) {

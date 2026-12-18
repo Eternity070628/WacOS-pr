@@ -255,6 +255,27 @@ pub fn tem_arg(nome: &str) -> bool {
     std::env::args().any(|x| x == nome)
 }
 
+/// Leave space before the end of a media item when its duration permits it.
+pub fn media_seek_position(seconds: f64, duration: f64) -> f64 {
+    if !seconds.is_finite() {
+        return 0.0;
+    }
+    if duration.is_finite() && duration > 0.0 {
+        seconds.clamp(0.0, (duration - 0.05).max(0.0))
+    } else {
+        seconds.max(0.0)
+    }
+}
+
+#[test]
+fn media_seek_handles_short_items_and_unknown_durations() {
+    assert_eq!(media_seek_position(0.01, 0.02), 0.0);
+    assert_eq!(media_seek_position(3.0, 2.0), 1.95);
+    assert_eq!(media_seek_position(3.0, 0.0), 3.0);
+    assert_eq!(media_seek_position(-1.0, 2.0), 0.0);
+    assert_eq!(media_seek_position(f64::NAN, 2.0), 0.0);
+}
+
 /// ShellExecuteW(nullptr, "open", arquivo, params, nullptr, SW_SHOWNORMAL)
 pub fn shell_open(arquivo: &str, params: Option<&str>) -> bool {
     use windows::Win32::UI::Shell::ShellExecuteW;
