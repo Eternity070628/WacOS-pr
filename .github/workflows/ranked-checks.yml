@@ -1,0 +1,34 @@
+name: WacOS Windows regression
+on:
+  push:
+    branches: [qa/ranked-a1-938a8dd]
+permissions:
+  contents: read
+jobs:
+  suites:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Test changed crates
+        working-directory: rust-teste
+        run: cargo test --locked --no-fail-fast -p wacos-shell -p wacos-ajustes -p wacos-comum -p wacos-finder
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: rustup target add i686-pc-windows-msvc
+      - name: Build unified Windows edition
+        shell: powershell
+        run: |
+          $sdk = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\Include' -Directory | Sort-Object Name -Descending | Select-Object -First 1
+          if (-not $sdk) { throw 'Windows SDK is missing' }
+          $env:INCLUDE = "$sdk\um;$sdk\shared;$sdk\ucrt"
+          & .\rust-teste\build-rust.ps1 -Unica
+          if (-not (Test-Path .\rust-teste\dist\WacOS-Unica\bin\WacOSShell.exe)) { throw 'Missing WacOSShell.exe' }
+          exit 0

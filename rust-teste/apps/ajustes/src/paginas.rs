@@ -671,7 +671,7 @@ pub fn sobre() -> Page {
     p
 }
 // ---- Atualização do WacOS pelo GitHub (tools\atualizar-github.ps1). Ao abrir a página o Ajustes confere sozinho,
-// numa thread, a versão instalada (bin\versao.txt), a mais nova publicada e os commits que faltam; o botão só
+// numa thread, a versão instalada (bin\versao.txt), a mais nova publicada e as notas da versão; o botão só
 // aparece quando há o que instalar e roda o mesmo script, que baixa e troca só o que mudou.
 #[derive(Clone, Default)]
 struct Upd {
@@ -826,7 +826,7 @@ pub fn atualizacao() -> Page {
         }),
     ];
     if tem {
-        let label = if u.faltam.is_empty() { tr("Há uma versão nova do WacOS.") } else { format!("{}{}", u.faltam.len(), tr(if u.faltam.len() == 1 { " mudança para instalar." } else { " mudanças para instalar." })) };
+        let label = tr("Há uma versão nova do WacOS.");
         rows.push(button(&label, "Atualizar Agora", || {
             // o instalador do WacOS (WacOSSetup.exe, na pasta da instalação): baixa, confere e instala, com janela própria
             let setup = format!("{}\\WacOSSetup.exe", upd_root());
@@ -872,13 +872,30 @@ pub fn atualizacao() -> Page {
     if tem && !u.faltam.is_empty() {
         let mut ch: Vec<Row> = u.faltam.iter().take(15).map(|f| note(&format!("• {f}"))).collect();
         if u.faltam.len() > 15 {
-            ch.push(note(&format!("… +{}", u.faltam.len() - 15)));
+            ch.push(note("…"));
         }
-        p.groups.push(g(ch, "O que falta", ""));
+        p.groups.push(g(ch, &tr_pick("Notas da versão", "Release notes"), ""));
     }
     crate::w_update::adicionar(&mut p, &format!("{} ({})", i.windows, i.build));
     p
 }
+fn background_modules() -> Page {
+    let mut page = Page::default();
+    let mut rows = Vec::new();
+    for (key, label) in [
+        ("worker_index", tr_pick("Índice de arquivos", "File index")),
+        ("worker_watch", tr_pick("Monitor de apps instalados", "Installed app watcher")),
+        ("worker_snow", tr_pick("Neve", "Snow overlay")),
+    ] {
+        rows.push(toggle(&label, move || setting(key, "1") != "0",
+            move |on| set_setting(key, if on { "1" } else { "0" }), ""));
+    }
+    rows.push(note(&tr_pick("Reinicie o Shell para aplicar. Sem o monitor, a lista de apps pode ficar desatualizada.",
+        "Restart the Shell to apply. Without the watcher, changes to installed apps may be delayed.")));
+    page.groups.push(g0(rows));
+    page
+}
+
 pub fn inicio() -> Page {
     let mut p = Page::default();
     let mut gr = g(vec![], "Abrir ao Iniciar Sessão", "Estes itens abrem automaticamente quando você inicia a sessão.");
@@ -1269,6 +1286,7 @@ fn general_page(personal: bool) -> Page {
         button("Alternar entre Windows e WacOS", "Alternar agora", alternar_desktop, "Fecha ou abre o Shell nesta sessão, sem alterar a inicialização."),
         button("Parar de usar o WacOS", "Desligar…", turn_shell_off, "Fecha o Shell e devolve a barra de tarefas e o Explorador do Windows"),
     ];
+    wacos.push(link_subpagina(&tr_pick("Módulos em segundo plano", "Background modules"), &tr_pick("Módulos em segundo plano", "Background modules"), background_modules, 0xE713, C_GRAY));
     // só com a tarefa WacOS-Admin instalada (sem ela o Shell não tem como se elevar), ou se já estava ligado (para
     // poder desligar)
     if setting("executar_admin", "0") == "1" || admin_task_cached() {
