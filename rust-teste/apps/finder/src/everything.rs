@@ -114,6 +114,7 @@ unsafe extern "system" fn receive(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM
                 pending.offset,
             )
         };
+        eprintln!("IPC page {} bytes parsed {}",len,page.is_some());
         pending.result = Some(page);
         LRESULT(1)
     })
@@ -136,6 +137,7 @@ fn valid_path(path: &str) -> bool {
 }
 
 fn parse_page(bytes: &[u8], expected_offset: u32) -> Option<Page> {
+    eprintln!("IPC header {:?}", &bytes[..bytes.len().min(48)]);
     let total = read_u32(bytes, 0)?;
     let count = read_u32(bytes, 4)?;
     let next_offset = expected_offset.checked_add(count)?;
@@ -177,6 +179,7 @@ fn parse_page(bytes: &[u8], expected_offset: u32) -> Option<Page> {
             continue;
         };
         if !valid_path(&path) {
+            eprintln!("IPC invalid path {:?}", path);
             return None;
         }
         paths.push(path);
@@ -190,6 +193,7 @@ fn parse_page(bytes: &[u8], expected_offset: u32) -> Option<Page> {
 
 fn send(provider: HWND, message: u32, w: WPARAM, l: LPARAM, timeout_ms: u32) -> Option<usize> {
     let mut reply = 0;
+    let mark = Instant::now();
     let sent = unsafe {
         SendMessageTimeoutW(
             provider,
@@ -201,6 +205,7 @@ fn send(provider: HWND, message: u32, w: WPARAM, l: LPARAM, timeout_ms: u32) -> 
             Some(&mut reply),
         )
     };
+    eprintln!("IPC request {:?} sent {} reply {} took {:?}", message, sent.0, reply, mark.elapsed());
     (sent.0 != 0).then_some(reply)
 }
 
@@ -285,6 +290,7 @@ impl Everything {
         deadline: Instant,
         alive: &impl Fn() -> bool,
     ) -> Option<Page> {
+        eprintln!("IPC query {query}");
         let id = REPLY_ID.fetch_add(1, Ordering::Relaxed);
         let mut bytes = Vec::new();
         for value in [
