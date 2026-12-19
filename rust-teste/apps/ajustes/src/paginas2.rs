@@ -48,7 +48,10 @@ pub fn transparencia_efeitos() -> Page {
     // modo leve ligado (a mesma conta do src/shell/leve.cpp): o vidro fica fosco mesmo com o botão ligado (issue #31)
     let leve_on = {
         let m = setting("modo_leve", "auto");
-        if m == "1" {
+        let profile = setting("perfil_energia", "");
+        if matches!(profile.as_str(), "eco" | "balanced" | "performance") {
+            profile == "eco"
+        } else if m == "1" {
             true
         } else if m == "0" {
             false
@@ -253,7 +256,15 @@ pub fn transparencia_efeitos() -> Page {
     let anim = toggle("Animar aplicativos ao abrir", is1("animar_abertura", "1"), flag_set("animar_abertura"), "");
     p.groups.push(g(vec![genie, anim], "Efeitos", ""));
     // Modo leve (src/shell/leve.cpp): PC fraco ou notebook na bateria
-    let leve = popup("Modo leve", &["Automático", "Ligado", "Desligado"], || match setting("modo_leve", "auto").as_str() {
+    let keys = ["", "eco", "balanced", "performance"];
+    let profile = popup_v(&tr_pick("Perfil de energia", "Power profile"),
+        vec![tr("Modo leve"), tr_pick("Economia", "Energy saver"), tr_pick("Equilibrado", "Balanced"), tr_pick("Desempenho", "Performance")],
+        move || keys.iter().position(|k| *k == setting("perfil_energia", "")).unwrap_or(0) as i32,
+        move |i| {
+            set_setting("perfil_energia", keys[i.clamp(0, 3) as usize]);
+            rebuild();
+        });
+    let mut leve = popup("Modo leve", &["Automático", "Ligado", "Desligado"], || match setting("modo_leve", "auto").as_str() {
         "1" => 1,
         "0" => 2,
         _ => 0,
@@ -268,9 +279,54 @@ pub fn transparencia_efeitos() -> Page {
     // issue #541: o vidro some na Economia de Energia do Windows; o vidro real do Liquid Glass pode continuar
     let mut eco = toggle("Manter o vidro na Economia de Energia", is1("vidro_economia", "0"), flag_set("vidro_economia"), "Com o Liquid Glass, o vidro continua transparente na bateria e com a Economia de Energia do Windows ligada, em vez da cor sólida. Gasta um pouco mais de bateria.");
     eco.enabled = liquid && !reduce;
+    leve.enabled = !matches!(setting("perfil_energia", "").as_str(), "eco" | "balanced" | "performance");
+    p.groups.push(g0(vec![profile, note(&tr_pick(
+        "Economia reduz efeitos. Equilibrado reduz capturas na bateria. Desempenho mantém o ritmo até a Economia de Energia do Windows entrar.",
+        "Energy saver reduces effects. Balanced slows background capture on battery. Performance keeps full speed until Windows Energy Saver starts.",
+    ))]));
     p.groups.push(g(vec![leve, note("Menos vidro e animações a 60 quadros por segundo, para PCs com vídeo integrado ou pouca memória. No Automático, liga na bateria e em PCs com até 8 GB de memória ou 4 núcleos."), eco], "Desempenho", ""));
+    let label = tr_pick("Diagnóstico de desempenho", "Performance diagnostics");
+    p.groups.push(g0(vec![link_subpagina(&label, &label, performance_page, 0xE9D9, C_BLUE)]));
     p
 }
+fn latest_sample(bytes: &[u8]) -> Option<String> {
+    let log = String::from_utf8_lossy(bytes);
+    log.lines().rev().find_map(|line| line.split_once("desempenho: CPU ").map(|(_, data)| format!("CPU {data}")))
+}
+
+#[test]
+fn only_latest_performance_record_is_displayed() {
+    assert_eq!(latest_sample(b"no data"), None);
+    let log = b"desempenho: CPU 2%\r\n[12] desempenho: CPU 3%; 60 fps\r\nother log\n";
+    assert_eq!(latest_sample(log).as_deref(), Some("CPU 3%; 60 fps"));
+}
+
+fn performance_page() -> Page {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut page = Page::default();
+    let mut rows = vec![
+        toggle(&tr_pick("Medir desempenho", "Measure performance"), is1("diag_desempenho", "0"), flag_set_rb("diag_desempenho"),
+            &tr_pick("Reinicie o Shell para aplicar. Amostras a cada 10 s.", "Restart the Shell to apply. Samples every 10 seconds.")),
+    ];
+    if setting("diag_desempenho", "0") == "1" {
+        let sample = std::fs::File::open(exe_dir().join("shell.log")).ok().and_then(|mut file| {
+            let start = file.metadata().ok()?.len().saturating_sub(65536);
+            file.seek(SeekFrom::Start(start)).ok()?;
+            let mut bytes = Vec::new();
+            file.take(65536).read_to_end(&mut bytes).ok()?;
+            latest_sample(&bytes)
+        });
+        rows.push(button(&tr_pick("Última amostra", "Latest sample"), "Atualizar", || rebuild(), ""));
+        if let Some(sample) = sample {
+            rows.extend(sample.split("; ").take(32).map(note));
+        } else {
+            rows.push(note(&tr_pick("Aguardando dados do Shell.", "Waiting for Shell data.")));
+        }
+    }
+    page.groups.push(g0(rows));
+    page
+}
+
 pub fn shell_msg_window() -> Option<HWND> {
     unsafe { FindWindowExW(HWND_MESSAGE, None, comum::windows::core::w!("ShellMensagens"), comum::windows::core::PCWSTR::null()).ok().or_else(|| find_window("ShellMensagens")) }
 }
@@ -483,6 +539,9 @@ pub fn central_controle() -> Page {
         show_hide("Wi\u{2011}Fi", "barra_wifi", "1", 0xE701, C_BLUE),
         show_hide("Bluetooth", "barra_bluetooth", "0", 0xE702, C_BLUE),
         show_hide("Som", "barra_som", "0", 0xE767, C_PURPLE),
+        toggle(&tr_pick("Contraste adaptável do vidro", "Adaptive glass contrast"),
+            is1("central_contraste_adaptativo", "0"), flag_set("central_contraste_adaptativo"),
+            &tr_pick("Suaviza a refração atrás dos controles no vidro líquido.", "Soften refraction behind Control Center labels on busy backgrounds.")),
         show_hide("Spotlight", "barra_spotlight", "1", 0xE721, C_GRAY),
         show_hide("Siri", "barra_siri", "1", 0xE720, C_PURPLE),
         foco_na_barra(),
@@ -660,7 +719,9 @@ pub fn ilha_dinamica() -> Page {
         }, |i| {
             set_setting("ilha_tamanho", match i { 1 => "compacto", 2 => "medio", 3 => "grande", _ => "normal" })
         }));
-        ilha.push(toggle("Abrir ao passar o ponteiro", is1("ilha_passar", "1"), flag_set_rb("ilha_passar"), ""));
+        ilha.push(toggle(&tr_pick("Progresso de arquivos", "File transfer activity"), is1("ilha_transferencias", "0"), flag_set("ilha_transferencias"),
+        &tr_pick("Mostra a porcentagem da cópia ou o tamanho do download em andamento.", "Show copy progress or the size of a download in progress.")));
+    ilha.push(toggle("Abrir ao passar o ponteiro", is1("ilha_passar", "1"), flag_set_rb("ilha_passar"), ""));
         // Discord (Grizzly, 04/12/2026): a ilha ficava escondida atrás da barra do monitor; desce a ilha (0 = no topo)
         ilha.push(slider("Distância do topo", 0.0, 120.0, || num("ilha_desvio_y", "0"), |v| set_setting("ilha_desvio_y", &format!("{}", v.round() as i32)), "No topo", "Mais abaixo"));
         // Discord (3mk, 05/12/2026): o tamanho da ilha (100 % = o de sempre), um fio claro em volta e em qual monitor
