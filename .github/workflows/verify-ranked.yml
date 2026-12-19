@@ -1,0 +1,75 @@
+name: Verify individual WacOS branches
+on:
+  push:
+    branches: [qa/ranked-individual-938a8dd]
+permissions:
+  contents: read
+jobs:
+  verify-0:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check branch contents one commit at a time
+        working-directory: rust-teste
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Test-WacOSBranch($branch, $sha, $packages) {
+            Write-Host "Checking $branch at $sha"
+            git fetch --no-tags --depth=1 origin "refs/heads/$branch"
+            if ($LASTEXITCODE -ne 0 -or (git rev-parse FETCH_HEAD) -ne $sha) { throw "Unexpected branch head for $branch" }
+            git switch --detach $sha
+            if ($LASTEXITCODE -ne 0) { throw "Checkout failed for $branch" }
+            $arguments = $packages.Split(' ')
+            cargo check --locked @arguments
+            if ($LASTEXITCODE -ne 0) { throw "cargo check failed for $branch" }
+            Write-Host "Verified $branch"
+          }
+          Test-WacOSBranch 'feat/dock-icon-rendering' 'a5f272a585764d2ac5537f56b512d2227e3c1f2f' '-p wacos-shell'
+          Test-WacOSBranch 'fix/retire-dock-icon-cache' '81ecf9b30fc52053b40a396d16806dd18c793ace' '-p wacos-shell'
+          Test-WacOSBranch 'fix/glass-overlapping-regions' 'ea018fc987cbc0a251f4f9a10c18572956a51eba' '-p wacos-shell'
+          Test-WacOSBranch 'feat/shell-power-presets' '3f811a608aebe892a735c21124cc90334861b3a6' '-p wacos-shell -p wacos-ajustes'
+          Test-WacOSBranch 'feat/optional-background-workers' '7ec7ca59e0e155f52766e1ab14d8f2e989dbf1f4' '-p wacos-shell -p wacos-ajustes'
+          Test-WacOSBranch 'feat/frame-diagnostics-panel' '89ec9eb2ded97f8546691c18e99bbae618c91881' '-p wacos-shell -p wacos-ajustes'
+          Test-WacOSBranch 'feat/touchpad-direction-actions' 'c4785472eb3e62d576590cbe5a9f9a3ae5c7289b' '-p wacos-shell -p wacos-ajustes'
+          Test-WacOSBranch 'feat/spotlight-pinyin' 'ab565b33a0daa38e26c6b8435e10c8193da36b5f' '-p wacos-shell'
+          Test-WacOSBranch 'fix/genie-gpu-handoff' 'b026db2bfed389b30731bdb1ea212a06e892e6a4' '-p wacos-shell'
+          Test-WacOSBranch 'fix/genie-restore-dock-order' 'ae87539bd6a58c75f77a66edefeeb08c740c8771' '-p wacos-shell'
+          Test-WacOSBranch 'feat/submenu-exit-animation' '60e3f80e700458eb21dc6ffe11cad7557182aa0b' '-p wacos-shell'
+          Test-WacOSBranch 'feat/adaptive-glass-detail' '93e2d263ad4f8435e6c3705338c1f14c30b213d1' '-p wacos-shell -p wacos-ajustes'
+          Test-WacOSBranch 'fix/menu-bar-contrast-hysteresis' 'ea36cf7699f99ca28a885cb13cd5ea681da42dca' '-p wacos-shell'
+          Test-WacOSBranch 'fix/idle-weather-requests' 'afa148625e8b9d0bff01b5c615374e7ef46c4361' '-p wacos-shell'
+          Test-WacOSBranch 'fix/release-notes-count' '42e1d0cf85bd186d659034431048b86a8363dc7d' '-p wacos-shell -p wacos-ajustes'
+          Test-WacOSBranch 'feat/dock-icon-theme' '17d58cb33588206eedb9940f448f18a04a172caf' '-p wacos-shell -p wacos-ajustes'
+          Test-WacOSBranch 'feat/island-file-transfers' '308b2e889e68a6ae6a281f9251fd79859d31796a' '-p wacos-shell -p wacos-ajustes'
+  verify-1:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check branch contents one commit at a time
+        working-directory: rust-teste
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Test-WacOSBranch($branch, $sha, $packages) {
+            Write-Host "Checking $branch at $sha"
+            git fetch --no-tags --depth=1 origin "refs/heads/$branch"
+            if ($LASTEXITCODE -ne 0 -or (git rev-parse FETCH_HEAD) -ne $sha) { throw "Unexpected branch head for $branch" }
+            git switch --detach $sha
+            if ($LASTEXITCODE -ne 0) { throw "Checkout failed for $branch" }
+            $arguments = $packages.Split(' ')
+            cargo check --locked @arguments
+            if ($LASTEXITCODE -ne 0) { throw "cargo check failed for $branch" }
+            Write-Host "Verified $branch"
+          }
+          Test-WacOSBranch 'fix/finder-gpu-fixture-size' '3c954f60c7108c6807de72cd010796164dadec10' '-p wacos-finder'
+          Test-WacOSBranch 'feat/finder-paired-windows' 'c9ccb046b8afcac64b360c874c598d64201c4800' '-p wacos-finder'
+          Test-WacOSBranch 'feat/chinese-font-fallback' '901715a9c56f60f85157f49b3dea6df6f466d140' '-p wacos-comum'
+          Test-WacOSBranch 'fix/traffic-light-press' 'de24e429ee87ccc91605e0e6d8e20e30029c0489' '-p wacos-janelas'
+          Test-WacOSBranch 'feat/theme-editor-window' '365d862baeee459506302451f525c7bc64c54a5b' '-p wacos-ajustes'
