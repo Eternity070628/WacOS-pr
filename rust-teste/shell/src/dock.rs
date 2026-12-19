@@ -912,6 +912,25 @@ fn fit_tile() {
         d().tile = (w / units).max(16.0);
     }
 }
+fn retire_icon<T>(icons: &mut HashMap<String, T>, id: &str) {
+    let suffix = format!(":{id}");
+    icons.retain(|key, _| !key.ends_with(&suffix));
+}
+
+#[test]
+fn retire_icon_keeps_other_apps_and_pack_icons() {
+    let mut icons = HashMap::from([
+        ("padrao:app:chat".to_owned(), 0),
+        ("proprio:app:chat".to_owned(), 1),
+        ("escuro|j:app:chatter".to_owned(), 2),
+        ("pack:padrao:trash".to_owned(), 3),
+    ]);
+    retire_icon(&mut icons, "app:chat");
+    assert_eq!(icons.len(), 2);
+    assert!(icons.contains_key("escuro|j:app:chatter"));
+    assert!(icons.contains_key("pack:padrao:trash"));
+}
+
 fn build_items() {
     let st = d();
     st.items.clear();
@@ -955,7 +974,16 @@ fn build_items() {
     st.built_once = true;
     st.prev_apps = cur;
     st.app_in.retain(|_, t| now0 - *t <= SLOT_MS + 30.0);
-    st.ghosts.retain(|g| now0 - g.t0 <= SLOT_MS + 30.0);
+    st.ghosts.retain(|g| {
+        if now0 - g.t0 <= SLOT_MS + 30.0 {
+            return true;
+        }
+        if !st.prev_apps.iter().any(|a| a.0 == g.id) {
+            retire_icon(&mut st.bmps, &g.id);
+            st.custom_icon.remove(&g.id);
+        }
+        false
+    });
     for gi in 0..st.ghosts.len() {
         let mut seen = 0;
         let mut at = st.items.len();
@@ -1337,6 +1365,34 @@ fn layout() {
         }
     }
 }
+fn chosen_icon_style(glass: bool, value: String, default: impl FnOnce() -> String) -> String {
+    if glass && matches!(value.as_str(), "padrao" | "escuro" | "transparente" | "tingido") {
+        value
+    } else {
+        default()
+    }
+}
+
+fn dock_icon_style() -> String {
+    chosen_icon_style(crate::liquid::on(), shell::setting("dock_estilo_icones", ""), ui::icon_style)
+}
+
+fn dock_style_key() -> String {
+    let style = dock_icon_style();
+    if style == ui::icon_style() {
+        return ui::icon_style_key();
+    }
+    format!("{style}/{}/{}/{}", shell::setting("destaque", "azul"), ui::dark(), backdrop::vidro_gpu())
+}
+
+#[test]
+fn dock_icon_theme_falls_back_outside_glass_and_on_unknown_values() {
+    let default = || "padrao".to_string();
+    assert_eq!(chosen_icon_style(true, "escuro".into(), default), "escuro");
+    assert_eq!(chosen_icon_style(false, "escuro".into(), default), "padrao");
+    assert_eq!(chosen_icon_style(true, "invalid".into(), default), "padrao");
+}
+
 fn reset_bmps(rt: &ID2D1RenderTarget) {
     let k = ui::chave_alvo(rt);
     if d().bmp_rt != k {
@@ -1349,9 +1405,9 @@ fn pack_bitmap(rt: &ID2D1RenderTarget, name: &str) -> Option<ID2D1Bitmap> {
     reset_bmps(rt);
     // as pastas e a Lixeira não seguem o estilo dos ícones (como no macOS 26); no Transparente escuro ficam cinza
     let keep = name.starts_with("folder") || name.starts_with("trash");
-    let gray = keep && ui::icon_style() == "transparente" && ui::dark();
-    let st = if keep { "padrao".to_string() } else { ui::icon_style() };
-    let key = format!("pack:{}:{name}", if keep { st.clone() + if gray { "/cinza" } else { "" } } else { ui::icon_style_key() });
+    let gray = keep && dock_icon_style() == "transparente" && ui::dark();
+    let st = if keep { "padrao".to_string() } else { dock_icon_style() };
+    let key = format!("pack:{}:{name}", if keep { st.clone() + if gray { "/cinza" } else { "" } } else { dock_style_key() });
     if let Some(b) = d().bmps.get(&key) {
         return b.clone();
     }
@@ -1412,7 +1468,7 @@ fn refresh_stack(px: i32) {
 }
 /// a pilha no lugar do ícone (de trás para a frente: o mais novo por cima, um pouco girado cada um)
 unsafe fn draw_stack(rt: &ID2D1RenderTarget, ir: RectF) -> bool {
-    let st = ui::icon_style();
+    let st = dock_icon_style();
     let k = ui::chave_alvo(rt);
     if d().stack_rt != k || st != d().stack_style {
         for s in d().stack.iter_mut() {
@@ -1447,171 +1503,10 @@ unsafe fn draw_stack(rt: &ID2D1RenderTarget, ir: RectF) -> bool {
     rt.SetTransform(&old);
     true
 }
-/// o ícone já é um quadrado arredondado cheio (formato dos ícones do Mac)?
-pub fn is_tile_shaped(w: u32, h: u32, px: &[u8]) -> bool {
-    if w == 0 || h == 0 || px.len() < (w * h * 4) as usize {
-        return true;
-    }
-    let (mut x0, mut y0, mut x1, mut y1) = (w as i32, h as i32, -1i32, -1i32);
-    for y in 0..h {
-        for x in 0..w {
-            if px[((y * w + x) * 4 + 3) as usize] > 40 {
-                x0 = x0.min(x as i32);
-                x1 = x1.max(x as i32);
-                y0 = y0.min(y as i32);
-                y1 = y1.max(y as i32);
-            }
-        }
-    }
-    if x1 < 0 {
-        return true;
-    }
-    let (bw, bh) = ((x1 - x0 + 1) as f32, (y1 - y0 + 1) as f32);
-    if bw / bh < 0.9 || bw / bh > 1.1 {
-        return false;
-    }
-    let a = |fx: f32, fy: f32| {
-        let (x, y) = (x0 + (fx * (bw - 1.0)) as i32, y0 + (fy * (bh - 1.0)) as i32);
-        px[((y as u32 * w + x as u32) * 4 + 3) as usize]
-    };
-    [(0.5, 0.06), (0.06, 0.5), (0.94, 0.5), (0.5, 0.94), (0.5, 0.5)].iter().all(|q| a(q.0, q.1) >= 200)
-}
-/// Tahoe (issue #45): o ícone fora do formato vai para dentro do quadrado arredondado cinza (dock_icones_cinza)
-/// ícone quadrado cheio de cantos vivos (Buzz, Affinity, capas de jogos): passava como "já no formato" e aparecia como
-/// um quadrado reto no meio dos ícones arredondados (PR #262). Os cantos opacos da caixa do desenho denunciam; aí recorta
-/// pelo mesmo quadrado arredondado do jail (raio 22,5%), com a borda suavizada.
-pub fn arredonda_cantos(w: u32, h: u32, px: &mut [u8]) {
-    let (w, h) = (w as i32, h as i32);
-    let a = |px: &[u8], x: i32, y: i32| px[((y * w + x) * 4 + 3) as usize];
-    let (mut x0, mut y0, mut x1, mut y1) = (w, h, -1, -1);
-    for y in 0..h {
-        for x in 0..w {
-            if a(px, x, y) > 40 {
-                x0 = x0.min(x);
-                x1 = x1.max(x);
-                y0 = y0.min(y);
-                y1 = y1.max(y);
-            }
-        }
-    }
-    if x1 < 0 {
-        return;
-    }
-    let (bw, bh) = ((x1 - x0 + 1) as f32, (y1 - y0 + 1) as f32);
-    let r = bw.min(bh) * 0.225;
-    let d = 1.max((bw.min(bh) * 0.02) as i32); // um pouco para dentro do canto (borda serrilhada do ícone)
-    let vivos = [(x0 + d, y0 + d), (x1 - d, y0 + d), (x0 + d, y1 - d), (x1 - d, y1 - d)].iter().filter(|&&(x, y)| a(px, x, y) > 200).count();
-    if vivos < 3 {
-        return; // já arredondado (ou de formato próprio)
-    }
-    let (cx, cy) = (x0 as f32 + bw / 2.0, y0 as f32 + bh / 2.0);
-    for y in 0..h {
-        for x in 0..w {
-            let qx = ((x as f32 + 0.5 - cx).abs() - (bw / 2.0 - r)).max(0.0);
-            let qy = ((y as f32 + 0.5 - cy).abs() - (bh / 2.0 - r)).max(0.0);
-            let cov = (0.5 - ((qx * qx + qy * qy).sqrt() - r)).clamp(0.0, 1.0);
-            if cov >= 1.0 {
-                continue;
-            }
-            let o = ((y * w + x) * 4) as usize;
-            for c in 0..4 {
-                px[o + c] = (px[o + c] as f32 * cov).round() as u8; // pré-multiplicado: tudo junto
-            }
-        }
-    }
-}
-pub fn cela(w: u32, h: u32, px: &mut Vec<u8>) {
-    if !tahoe() || shell::setting("dock_icones_cinza", "1") != "1" {
-        return;
-    }
-    if is_tile_shaped(w, h, px) {
-        arredonda_cantos(w, h, px);
-        return;
-    }
-    *px = jail(w, h, px, ui::icon_style() == "escuro");
-}
-/// o quadrado cinza com n px de lado e o ícone no meio, levado ao tamanho certo uma vez só e colado em pixel inteiro
-pub fn cela_em(n: u32, img: ui::Img, dark: bool) -> ui::Img {
-    let mut d = (n as f32 * 0.70).round() as u32;
-    d -= (n - d) % 2; // margens iguais dos dois lados
-    let i = if img.w.max(img.h) == d { img } else { ui::reduz(img, d) };
-    let mut px = fundo_da_cela(n, n, dark);
-    let (ox, oy) = ((n - i.w.min(n)) / 2, (n - i.h.min(n)) / 2);
-    for y in 0..i.h.min(n) {
-        for x in 0..i.w.min(n) {
-            let (p, o) = (((y * i.w + x) * 4) as usize, (((y + oy) * n + x + ox) * 4) as usize);
-            let resto = 255 - i.px[p + 3] as u32;
-            for c in 0..4 {
-                px[o + c] = (i.px[p + c] as u32 + (px[o + c] as u32 * resto + 127) / 255).min(255) as u8;
-            }
-        }
-    }
-    ui::Img { w: n, h: n, px }
-}
-fn fundo_da_cela(w: u32, h: u32, dark: bool) -> Vec<u8> {
-    let mut out = vec![0u8; (w * h * 4) as usize];
-    let (ww, hh) = (w as f32, h as f32);
-    let r = ww * 0.225;
-    for y in 0..h {
-        for x in 0..w {
-            let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
-            let qx = ((px - ww / 2.0).abs() - (ww / 2.0 - r)).max(0.0);
-            let qy = ((py - hh / 2.0).abs() - (hh / 2.0 - r)).max(0.0);
-            let dd = (qx * qx + qy * qy).sqrt() - r;
-            let cov = (0.5 - dd).clamp(0.0, 1.0);
-            if cov <= 0.0 {
-                continue;
-            }
-            let t = py / hh;
-            let c = if dark { 0.30 - 0.08 * t } else { 0.96 - 0.10 * t };
-            let o = ((y * w + x) * 4) as usize;
-            let v = (c * 255.0 * cov).round() as u8;
-            out[o] = v;
-            out[o + 1] = v;
-            out[o + 2] = v;
-            out[o + 3] = (255.0 * cov).round() as u8;
-        }
-    }
-    out
-}
-fn jail(w: u32, h: u32, src: &[u8], dark: bool) -> Vec<u8> {
-    let mut out = fundo_da_cela(w, h, dark);
-    let (ww, hh) = (w as f32, h as f32);
-    let s = 0.70f32;
-    let (ox, oy) = (ww * (1.0 - s) / 2.0, hh * (1.0 - s) / 2.0);
-    for y in 0..h {
-        for x in 0..w {
-            let sx = (x as f32 + 0.5 - ox) / s - 0.5;
-            let sy = (y as f32 + 0.5 - oy) / s - 0.5;
-            if sx < -1.0 || sy < -1.0 || sx > ww || sy > hh {
-                continue;
-            }
-            let (ix, iy) = (sx.floor() as i32, sy.floor() as i32);
-            let (fx, fy) = (sx - ix as f32, sy - iy as f32);
-            let mut acc = [0f32; 4];
-            for k in 0..4 {
-                let (xx, yy) = (ix + (k & 1), iy + (k >> 1));
-                if xx < 0 || yy < 0 || xx >= w as i32 || yy >= h as i32 {
-                    continue;
-                }
-                let wgt = (if k & 1 != 0 { fx } else { 1.0 - fx }) * (if k >> 1 != 0 { fy } else { 1.0 - fy });
-                let p = ((yy as u32 * w + xx as u32) * 4) as usize;
-                for c in 0..4 {
-                    acc[c] += src[p + c] as f32 * wgt;
-                }
-            }
-            let sa = acc[3] / 255.0;
-            if sa <= 0.0 {
-                continue;
-            }
-            let o = ((y * w + x) * 4) as usize;
-            for c in 0..4 {
-                out[o + c] = (acc[c] + out[o + c] as f32 * (1.0 - sa)).round().clamp(0.0, 255.0) as u8;
-            }
-        }
-    }
-    out
-}
+mod icons;
+pub use icons::{arredonda_cantos, cela, cela_em, is_tile_shaped};
+use icons::jail;
+
 /// menus abertos ficam por cima do Dock, como no Mac (depois de subir o Dock, os menus do Shell sobem de novo)
 fn menus_por_cima() {
     unsafe {
@@ -1676,7 +1571,7 @@ fn fixo_proprio(rt: &ID2D1RenderTarget, nome: &str) -> Option<ID2D1Bitmap> {
     let img = if f.is_empty() { None } else { apps::load_custom_icon(&f) };
     d().custom_icon.insert(ck, img.is_some());
     let mut img = img?;
-    let st = ui::icon_style();
+    let st = dock_icon_style();
     if st != "padrao" {
         ui::style_icon(img.w, img.h, &mut img.px, &st);
     }
@@ -1695,7 +1590,7 @@ fn icon_bitmap(rt: &ID2D1RenderTarget, a: &mut App) -> Option<ID2D1Bitmap> {
         let img = if f.is_empty() { None } else { apps::load_custom_icon(&f) };
         d().custom_icon.insert(a.id.clone(), img.is_some());
         if let Some(mut img) = img {
-            let st = ui::icon_style();
+            let st = dock_icon_style();
             if st != "padrao" {
                 ui::style_icon(img.w, img.h, &mut img.px, &st);
             }
@@ -1729,8 +1624,8 @@ fn icon_bitmap(rt: &ID2D1RenderTarget, a: &mut App) -> Option<ID2D1Bitmap> {
         }
     }
     let jail_on = tahoe() && !a.mac && !a.finder && shell::setting("dock_icones_cinza", "1") == "1";
-    let st = ui::icon_style();
-    let key = format!("{}{}{}", ui::icon_style_key(), if jail_on { "|j:" } else { ":" }, a.id);
+    let st = dock_icon_style();
+    let key = format!("{}{}{}", dock_style_key(), if jail_on { "|j:" } else { ":" }, a.id);
     if let Some(b) = d().bmps.get(&key) {
         return b.clone();
     }
@@ -1770,11 +1665,17 @@ fn mag_integral(u: f32) -> f32 {
 const HOP_MS: f64 = 620.0;
 const LAUNCH_BOUNCE_MS: f64 = 13.0 * HOP_MS;
 const ATTENTION_BOUNCE_MS: f64 = 3.0 * HOP_MS;
-fn bounce_hop(ms: f64, period: f64) -> f32 {
+#[derive(Clone, Copy, Debug)]
+enum BounceCurve {
+    Classic,
+    Liquid,
+}
+
+fn bounce_hop(ms: f64, period: f64, curve: BounceCurve) -> f32 {
     if !ms.is_finite() || ms <= 0.0 || period <= 0.0 {
         return 0.0;
     }
-    if comum::liquido::ligado() && !anim::reduce_motion() {
+    if matches!(curve, BounceCurve::Liquid) {
         // "Animações líquidas": cada pulo é o impulso de uma mola do rust-glass (BOUNCY, amortecimento 0,68): sobe
         // rápido, desacelera e pousa no fim do pulo (o primeiro zero do seno amortecido cai no fim do período)
         let u = (ms / period).rem_euclid(1.0) as f32;
@@ -1827,21 +1728,28 @@ fn attention_phase(elapsed: f64, pulo_mac: bool) -> Option<f64> {
         (0.0..ATTENTION_BOUNCE_MS).contains(&elapsed).then_some(elapsed)
     }
 }
+#[derive(Clone, Copy)]
+struct BounceOptions {
+    launch_anim: bool,
+    pulo_mac: bool,
+    curve: BounceCurve,
+}
+
 fn bounce_offset_with(
     a: &App,
     now: f64,
     tile: f32,
-    launch_anim: bool,
-    pulo_mac: bool,
+    options: BounceOptions,
     bounce_tail: &mut HashMap<String, (f64, f64, f32)>,
     nudge: &mut HashMap<String, f64>,
 ) -> f32 {
+    let BounceOptions { launch_anim, pulo_mac, curve } = options;
     if a.launched_at > 0.0 && launch_anim {
         let dt = now - a.launched_at;
         if dt < LAUNCH_BOUNCE_MS {
             let end = bounce_end_of_hop(a.launched_at, now, HOP_MS).min(a.launched_at + LAUNCH_BOUNCE_MS);
             bounce_tail.insert(a.id.clone(), (a.launched_at, end, 0.5));
-            return -bounce_hop(dt, HOP_MS) * tile * 0.5;
+            return -bounce_hop(dt, HOP_MS, curve) * tile * 0.5;
         }
     }
     if a.attention_at > 0.0 {
@@ -1851,19 +1759,19 @@ fn bounce_offset_with(
             let end = bounce_end_of_hop(origin, now, HOP_MS);
             let end = if pulo_mac { end } else { end.min(a.attention_at + ATTENTION_BOUNCE_MS) };
             bounce_tail.insert(a.id.clone(), (origin, end, 0.65));
-            return -bounce_hop(phase, HOP_MS) * tile * 0.65;
+            return -bounce_hop(phase, HOP_MS, curve) * tile * 0.65;
         }
     }
     if let Some(&(orig, end, amp)) = bounce_tail.get(&a.id) {
         if now < end {
-            return -bounce_hop(now - orig, HOP_MS) * tile * amp;
+            return -bounce_hop(now - orig, HOP_MS, curve) * tile * amp;
         }
         bounce_tail.remove(&a.id);
     }
     if let Some(&n) = nudge.get(&a.id) {
         let dt = now - n;
         if dt < HOP_MS {
-            return -bounce_hop(dt, HOP_MS) * tile * 0.45;
+            return -bounce_hop(dt, HOP_MS, curve) * tile * 0.45;
         }
         nudge.remove(&a.id);
     }
@@ -1874,7 +1782,13 @@ fn bounce_offset(a: &App) -> f32 {
     let tile = d().tile;
     let launch_anim = shell::setting("animar_abertura", "1") == "1";
     let st = d();
-    bounce_offset_with(a, now, tile, launch_anim, st.pulo_mac, &mut st.bounce_tail, &mut st.nudge)
+    let curve = if comum::liquido::ligado() && !anim::reduce_motion() {
+        BounceCurve::Liquid
+    } else {
+        BounceCurve::Classic
+    };
+    let options = BounceOptions { launch_anim, pulo_mac: st.pulo_mac, curve };
+    bounce_offset_with(a, now, tile, options, &mut st.bounce_tail, &mut st.nudge)
 }
 fn bounce_animating_at(
     apps: &[App],
@@ -2498,7 +2412,7 @@ unsafe fn draw_calendar_date(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, 
     let body = rf(iw.left + m, iw.top + m, iw.right - m, iw.bottom - m);
     // pedido de 02/12/2026: com os ícones Escuros (ou Transparentes) do macOS 26/27 o calendário branco destoava no
     // Dock. Escuro: corpo grafite e número claro, como o Calendário escuro do Mac; Transparente/Tingido: vidro claro
-    let estilo = ui::icon_style();
+    let estilo = dock_icon_style();
     let (corpo, semana, numero) = match estilo.as_str() {
         "escuro" => (col(0.11, 0.11, 0.12, 1.0), col(1.0, 0.27, 0.25, 1.0), col(0.96, 0.96, 0.97, 1.0)),
         // opaco: o ícone de vidro do pacote traz a data fixa gravada e ela aparecia por baixo (foto de 02/12/2026).
@@ -2947,7 +2861,7 @@ unsafe fn paint_on(rt: &ID2D1RenderTarget, k: f32, lbox: Option<LabelBox>) {
     let l = apps::list();
     // ícones de vidro (Transparente/Tingido) com o vidro pela GPU: cada ícone ganha uma lente do shader atrás, na
     // janela de fundo do Dock (o corpo do ícone é 80 % do quadro, cantos de 22,5 %, como a grade do macOS)
-    let com_lentes = !leo && st.glass && st.foto.is_none() && backdrop::real() && backdrop::vidro_gpu() && matches!(ui::icon_style().as_str(), "transparente" | "tingido");
+    let com_lentes = !leo && st.glass && st.foto.is_none() && backdrop::real() && backdrop::vidro_gpu() && matches!(dock_icon_style().as_str(), "transparente" | "tingido");
     let bgw = rect_to_win(bg);
     st.lentes.clear();
     for i in 0..st.items.len() {
@@ -5452,56 +5366,75 @@ mod dock_physics_tests {
         assert!((mag_curve_with(0.25, true) - mag_falloff(0.25)).abs() < 1e-6);
     }
 
+    const BOUNCE_CURVES: [BounceCurve; 2] = [BounceCurve::Classic, BounceCurve::Liquid];
+
     #[test]
     fn bounce_hop_never_wraps_negative_elapsed_time() {
-        assert_eq!(bounce_hop(-15.0, HOP_MS), 0.0);
-        assert_eq!(bounce_hop(0.0, HOP_MS), 0.0);
-        assert!((bounce_hop(HOP_MS * 0.5, HOP_MS) - 1.0).abs() < 1e-6);
+        for curve in BOUNCE_CURVES {
+            assert_eq!(bounce_hop(-15.0, HOP_MS, curve), 0.0);
+            assert_eq!(bounce_hop(0.0, HOP_MS, curve), 0.0);
+            assert_eq!(bounce_hop(HOP_MS, HOP_MS, curve), 0.0);
+        }
+        let midpoint = HOP_MS * 0.5;
+        assert!((bounce_hop(midpoint, HOP_MS, BounceCurve::Classic) - 1.0).abs() < 1e-6);
+        let early = bounce_hop(HOP_MS * 0.25, HOP_MS, BounceCurve::Liquid);
+        let mid = bounce_hop(midpoint, HOP_MS, BounceCurve::Liquid);
+        assert!(0.0 < mid && mid < early && early <= 1.0);
     }
 
     #[test]
     fn attention_bounce_stays_active_until_final_landing_and_lands_at_zero() {
-        let mut app = App { id: "app:chat".into(), attention_at: 1000.0, ..Default::default() };
-        let mut tail = HashMap::new();
-        let mut nudge = HashMap::new();
+        for curve in BOUNCE_CURVES {
+            let options = BounceOptions { launch_anim: true, pulo_mac: false, curve };
+            let app = App { id: "app:chat".into(), attention_at: 1000.0, ..Default::default() };
+            let mut tail = HashMap::new();
+            let mut nudge = HashMap::new();
 
-        let at_1800 = 1000.0 + 1800.0;
-        assert!(bounce_animating_at(std::slice::from_ref(&app), at_1800, true, false, &tail, &nudge));
-        let dy_1800 = bounce_offset_with(&app, at_1800, 54.0, true, false, &mut tail, &mut nudge);
-        assert!(dy_1800 < -5.0, "expected mid-hop at 1800 ms, got {dy_1800}");
+            let landed = app.attention_at + ATTENTION_BOUNCE_MS;
+            let falling = landed - 60.0;
+            let near_landing = landed - 5.0;
+            let mut previous = f32::NEG_INFINITY;
+            for now in [falling, near_landing] {
+                assert!(bounce_animating_at(std::slice::from_ref(&app), now, true, false, &tail, &nudge), "{curve:?}");
+                let offset = bounce_offset_with(&app, now, 54.0, options, &mut tail, &mut nudge);
+                assert!(previous < offset && offset < 0.0, "{curve:?}: offset {offset} at {now}");
+                previous = offset;
+            }
 
-        let at_1855 = 1000.0 + 1855.0;
-        assert!(bounce_animating_at(std::slice::from_ref(&app), at_1855, true, false, &tail, &nudge));
-        let _ = bounce_offset_with(&app, at_1855, 54.0, true, false, &mut tail, &mut nudge);
-
-        let at_1860 = 1000.0 + ATTENTION_BOUNCE_MS;
-        assert!(!bounce_animating_at(std::slice::from_ref(&app), at_1860, true, false, &tail, &nudge));
-        let dy_1860 = bounce_offset_with(&app, at_1860, 54.0, true, false, &mut tail, &mut nudge);
-        assert_eq!(dy_1860, 0.0);
-        app.attention_at = 0.0;
-        assert!(!bounce_animating_at(std::slice::from_ref(&app), at_1860, true, false, &tail, &nudge));
+            assert!(!bounce_animating_at(std::slice::from_ref(&app), landed, true, false, &tail, &nudge), "{curve:?}");
+            assert_eq!(bounce_offset_with(&app, landed, 54.0, options, &mut tail, &mut nudge), 0.0, "{curve:?}");
+            assert!(tail.is_empty(), "{curve:?}");
+        }
     }
 
     #[test]
     fn launch_bounce_cleared_mid_hop_finishes_smoothly_to_ground() {
-        let mut app = App { id: "app:launch".into(), launched_at: 500.0, ..Default::default() };
-        let mut tail = HashMap::new();
-        let mut nudge = HashMap::new();
+        for curve in BOUNCE_CURVES {
+            let options = BounceOptions { launch_anim: true, pulo_mac: false, curve };
+            let started = 500.0;
+            let mut app = App { id: "app:launch".into(), launched_at: started, ..Default::default() };
+            let mut tail = HashMap::new();
+            let mut nudge = HashMap::new();
 
-        let peak = 500.0 + HOP_MS * 0.5;
-        let dy_peak = bounce_offset_with(&app, peak, 54.0, true, false, &mut tail, &mut nudge);
-        assert!((dy_peak + 27.0).abs() < 1e-4);
+            let midpoint = started + HOP_MS * 0.5;
+            let before = bounce_offset_with(&app, midpoint, 54.0, options, &mut tail, &mut nudge);
+            match curve {
+                BounceCurve::Classic => assert!((before + 27.0).abs() < 1e-4, "classic offset {before}"),
+                BounceCurve::Liquid => assert!((-27.0..0.0).contains(&before), "liquid offset {before}"),
+            }
 
-        app.launched_at = 0.0;
-        let falling = 500.0 + HOP_MS * 0.75;
-        assert!(bounce_animating_at(std::slice::from_ref(&app), falling, true, false, &tail, &mut nudge));
-        let dy_fall = bounce_offset_with(&app, falling, 54.0, true, false, &mut tail, &mut nudge);
-        assert!(dy_fall < -10.0 && dy_fall > dy_peak);
+            app.launched_at = 0.0;
+            assert_eq!(bounce_offset_with(&app, midpoint, 54.0, options, &mut tail, &mut nudge), before, "{curve:?}");
+            let falling = started + HOP_MS * 0.75;
+            assert!(bounce_animating_at(std::slice::from_ref(&app), falling, true, false, &tail, &nudge), "{curve:?}");
+            let offset = bounce_offset_with(&app, falling, 54.0, options, &mut tail, &mut nudge);
+            assert!(before < offset && offset < 0.0, "{curve:?}: offset {offset}");
 
-        let landed = 500.0 + HOP_MS;
-        assert!(!bounce_animating_at(std::slice::from_ref(&app), landed, true, false, &tail, &nudge));
-        assert_eq!(bounce_offset_with(&app, landed, 54.0, true, false, &mut tail, &mut nudge), 0.0);
-        assert!(tail.is_empty());
+            let landed = started + HOP_MS;
+            assert!(!bounce_animating_at(std::slice::from_ref(&app), landed, true, false, &tail, &nudge), "{curve:?}");
+            assert_eq!(bounce_offset_with(&app, landed, 54.0, options, &mut tail, &mut nudge), 0.0, "{curve:?}");
+            assert!(tail.is_empty(), "{curve:?}");
+        }
     }
 
     #[test]
