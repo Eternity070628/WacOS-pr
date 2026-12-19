@@ -1,0 +1,17 @@
+name: WacOS Windows regression
+on:
+  push:
+    branches: [qa/ranked-b1-938a8dd]
+permissions:
+  contents: read
+jobs:
+  suites:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Test changed crates
+        working-directory: rust-teste
+        run: cargo test --locked --no-fail-fast -p wacos-shell -p wacos-ajustes -p wacos-comum -p wacos-finder
