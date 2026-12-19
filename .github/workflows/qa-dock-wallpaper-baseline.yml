@@ -1,0 +1,27 @@
+name: Dock wallpaper test comparison
+on:
+  push:
+    branches: [qa/dock-wallpaper-baseline-938a8dd]
+permissions:
+  contents: read
+jobs:
+  upstream-baseline:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: renzyxreal/WacOS
+          ref: 938a8dd050742915da6a25122fb63ea64e3ed103
+          persist-credentials: false
+      - name: Run upstream Shell tests
+        working-directory: rust-teste
+        run: cargo test --locked -p wacos-shell
+  wallpaper-regressions:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Run the two wallpaper refresh tests
+        working-directory: rust-teste
+        run: cargo test --locked -p wacos-shell wallpaper_refresh
