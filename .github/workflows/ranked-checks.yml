@@ -1,0 +1,98 @@
+name: WacOS Windows regression
+on:
+  push:
+    branches: [qa/ranked-d1-938a8dd]
+permissions:
+  contents: read
+jobs:
+  release-checks:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check script syntax, release channels and update labels without publishing
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($file in 'instalador/instalar.ps1','tools/recursos.ps1','tools/versao.ps1','tools/publicar.ps1') {
+            $src = Get-Content -LiteralPath $file -Raw -Encoding UTF8
+            $tokens=$null
+            $errors=$null
+            $ast=[System.Management.Automation.Language.Parser]::ParseInput($src,[ref]$tokens,[ref]$errors)
+            if ($errors.Count -gt 0 -or $src -match 'renzyxx/WacOS' -or $src -notmatch 'renzyxreal/WacOS') { throw $file }
+          }
+          $plan=$ast.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-WacOSReleasePlan'}, $true)
+          $planFunc=$plan.Extent.Text
+          . ([scriptblock]::Create($planFunc))
+          $d=[datetime]'2026-12-14T09:30:00Z'
+          $s=Get-WacOSReleasePlan Stable 72 '' $d
+          if($s.Tag -ne 'build-72' -or ($s.Flags -join ' ') -ne '--latest'){throw 'stable'}
+          foreach($lane in @('Beta','Nightly')){
+            $p=Get-WacOSReleasePlan $lane 72 '' $d
+            if($p.Tag -notmatch ('^'+$lane+'-72-[0-9]{14}
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Test changed crates
+        working-directory: rust-teste
+        run: cargo test --locked --no-fail-fast -p wacos-shell -p wacos-ajustes -p wacos-comum -p wacos-finder -p wacos-janelas
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: rustup target add i686-pc-windows-msvc
+      - name: Build unified Windows edition
+        shell: powershell
+        run: |
+          $sdk = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\Include' -Directory | Sort-Object Name -Descending | Select-Object -First 1
+          if (-not $sdk) { throw 'Windows SDK is missing' }
+          $env:INCLUDE = "$sdk\um;$sdk\shared;$sdk\ucrt"
+          & .\rust-teste\build-rust.ps1 -Unica
+          if (-not (Test-Path .\rust-teste\dist\WacOS-Unica\bin\WacOSShell.exe)) { throw 'Missing WacOSShell.exe' }
+          exit 0
+) -or ($p.Flags -join ' ') -ne '--prerelease --latest=false'){throw $lane}
+            $failed=$false
+            try { Get-WacOSReleasePlan $lane 72 'build-72' $d } catch {$failed=$true}
+            if(-not $failed){throw 'fixed preview'}
+          }
+          if((Get-WacOSReleasePlan Stable 72 'build-71.1' $d).Tag -ne 'build-71.1'){throw 'fixed stable'}
+          $page=Get-Content rust-teste/apps/ajustes/src/paginas.rs -Raw -Encoding UTF8
+          $toast=Get-Content rust-teste/shell/src/atualizacao.rs -Raw -Encoding UTF8
+          if ($page -match 'u\.faltam\.len\(\), tr' -or $page -notmatch 'Release notes' -or $toast.Contains('commit=')) { throw 'misleading change count' }
+          $doc=Get-Content README.md -Raw
+          if ($doc -match 'no administrator rights' -or $doc -notmatch 'highest privileges') { throw 'logon documentation' }
+          'Release checks passed'
+  suites:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Test changed crates
+        working-directory: rust-teste
+        run: cargo test --locked --no-fail-fast -p wacos-shell -p wacos-ajustes -p wacos-comum -p wacos-finder -p wacos-janelas
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: rustup target add i686-pc-windows-msvc
+      - name: Build unified Windows edition
+        shell: powershell
+        run: |
+          $sdk = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\Include' -Directory | Sort-Object Name -Descending | Select-Object -First 1
+          if (-not $sdk) { throw 'Windows SDK is missing' }
+          $env:INCLUDE = "$sdk\um;$sdk\shared;$sdk\ucrt"
+          & .\rust-teste\build-rust.ps1 -Unica
+          if (-not (Test-Path .\rust-teste\dist\WacOS-Unica\bin\WacOSShell.exe)) { throw 'Missing WacOSShell.exe' }
+          exit 0
