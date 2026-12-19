@@ -1,0 +1,134 @@
+name: Windows regression for ignored tests
+on:
+  push:
+    branches: [qa/ignored-six9-3c954f6]
+permissions:
+  contents: read
+jobs:
+  finder:
+    runs-on: windows-2022
+    timeout-minutes: 22
+    defaults:
+      run:
+        working-directory: rust-teste
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Start a temporary Everything index
+        if: always()
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'EverythingTest'
+          $zip = Join-Path $env:RUNNER_TEMP 'everything.zip'
+          Invoke-WebRequest 'https://www.voidtools.com/Everything-1.4.1.1032.x64.zip' -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ne '698df475ec44e638f66f1b6a32d28fea613cec78d3b6310e6abe53431eeb940c') { throw 'Unexpected Everything checksum' }
+          Expand-Archive -LiteralPath $zip -DestinationPath $dir
+          $marker = 'wacostest' + [guid]::NewGuid().ToString('N')
+          $folder = Join-Path C:\ '!WacOSIndexedFixture'
+          New-Item -ItemType Directory -Path $folder | Out-Null
+          $fixture = Join-Path $folder "$marker.txt"
+          Set-Content -LiteralPath $fixture -Value 'fixture'
+          "WACOS_FINDER_LIVE_FIXTURE=$fixture" >> $env:GITHUB_ENV
+          $exe = Join-Path $dir 'Everything.exe'
+          Set-Content -LiteralPath (Join-Path $dir 'Everything.ini') -Encoding ascii -Value @('[Everything]','app_data=0','run_as_admin=0','show_in_tray=1','always_monitor_changes=1','auto_include_fixed_ntfs_volumes=0','auto_include_fixed_volumes=0','auto_remove_offline_ntfs_volumes=0','ntfs_volume_paths="C:"','ntfs_volume_guids=""','ntfs_volume_roots=""','ntfs_volume_includes=1','ntfs_volume_monitors=1','check_for_updates_on_startup=0','show_service_prompt=0')
+          Write-Host "Admin $(([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))"
+          $proc = Start-Process -FilePath $exe -WorkingDirectory $dir -ArgumentList '-startup' -WindowStyle Hidden -PassThru
+      - name: Build and run Finder regressions
+        working-directory: rust-teste
+        run: cargo test --locked -p wacos-finder
+      - name: Check database readiness
+        if: always()
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'EverythingTest'
+          $proc = Get-Process Everything | Select-Object -First 1
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class IndexState {
+            [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c,string name);
+            [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+          }
+          '@
+          for($i=0;$i -lt 100;$i++){
+            Start-Sleep -Seconds 1
+            if($proc.HasExited){throw "Everything exited $($proc.ExitCode)"}
+            $h = [IndexState]::FindWindow('EVERYTHING_TASKBAR_NOTIFICATION',$null)
+            if($h -ne 0) {
+              $loaded=[IndexState]::SendMessage($h,1024,401,0)
+              $onC=[IndexState]::SendMessage($h,1024,400,2)
+              if ($i%10 -eq 0) { Write-Host "IPC version $([IndexState]::SendMessage($h,1024,0,0)) loaded $loaded C $onC window $((Get-Process Everything).MainWindowTitle)" }
+              if($loaded.ToInt64() -eq 1 -and $onC.ToInt64() -eq 1){Write-Host "Everything indexed C after $($i+1) seconds"; break}
+            }
+          }
+          Write-Host "Window $h, database $loaded, C indexed $onC"
+          Write-Host "D indexed $([IndexState]::SendMessage($h,1024,400,3))"
+          if($loaded -ne 1 -or $onC -ne 1) {
+            Get-ChildItem -LiteralPath $dir | Select-Object Name,Length
+            Get-ChildItem -Path "$dir\*.txt" | ForEach-Object { Get-Content $_.FullName | Select-String 'ntfs|volume|error|failed|database|admin|load db' | Select-Object -Last 40 }
+          }
+      - name: Measure raw Everything query response times on the full Windows volume
+        continue-on-error: true
+        run: |
+          @'
+          import ctypes as ct,struct,time,os
+          from ctypes import wintypes as win
+          u = ct.WinDLL("user32", use_last_error=True)
+          provider = u.FindWindowW("EVERYTHING_TASKBAR_NOTIFICATION",None)
+          assert provider and u.SendMessageW(provider,1024,401,0) == 1
+          class Data(ct.Structure):
+              _fields_ = [('id',ct.c_size_t),('size',win.DWORD),('buf',ct.c_void_p)]
+          handler = ct.WINFUNCTYPE(ct.c_ssize_t,win.HWND,win.UINT,win.WPARAM,win.LPARAM)
+          u.DefWindowProcW.argtypes = [win.HWND,win.UINT,win.WPARAM,win.LPARAM]
+          @handler
+          def receive(hwnd,msg,w,l):
+              if msg==74:
+                  data = ct.cast(l,ct.POINTER(Data)).contents
+                  print("Reply",data.id, data.size,struct.unpack('<5I',ct.string_at(data.buf,20)), round(time.monotonic()-t,4))
+                  received.append(data.id)
+                  return 1
+              return u.DefWindowProcW(hwnd,msg,w,l)
+          client = u.CreateWindowExW(0,'STATIC','',0,0,0,0,0,-3,None,None,None)
+          assert client
+          u.SetWindowLongPtrW.restype = ct.c_void_p
+          assert u.SetWindowLongPtrW(client,-4,receive)
+          msg=win.MSG()
+          for i,q in enumerate(['"C:\\Windows\\" notepad.exe','"'+os.path.basename(os.environ['WACOS_FINDER_LIVE_FIXTURE'])+'"','"wacosabsent-test-00001"'],1):
+              received=[]
+              buf=ct.create_string_buffer(struct.pack('<7I',client,i,0,0,256,4,1)+(q+'\0').encode('utf-16-le'))
+              cds=Data(18,len(buf)-1,ct.addressof(buf))
+              result=ct.c_size_t()
+              t=time.monotonic()
+              ok=u.SendMessageTimeoutW(provider,74,client,ct.byref(cds),34,8000,ct.byref(result))
+              print('Query',q,'send',ok,result.value,'elapsed',round(time.monotonic()-t,4),'error',ct.get_last_error())
+              while not received and time.monotonic()-t<9:
+                  u.PeekMessageW(ct.byref(msg),client,0,0,1)
+                  time.sleep(.002)
+              if not received:print('No response')
+          '@ | python -B -
+      - name: Verify all three ignored Finder tests
+        if: always()
+        run: |
+          $out = cargo test --locked -p wacos-finder -- --ignored --test-threads=1 --nocapture 2>&1
+          $rc = $LASTEXITCODE
+          $out | Select-Object -Last 48 | ForEach-Object { Write-Host $_ }
+          if ($rc -ne 0 -or ($out -join ' ') -notmatch 'test result: ok. 3 passed') {throw 'Live suite failed'}
+      - name: Search across indexed C and unindexed D
+        if: always()
+        run: |
+          $env:WACOS_FINDER_LIVE_UNINDEXED_FIXTURE='D:\'+[IO.Path]::GetFileName($env:WACOS_FINDER_LIVE_FIXTURE)
+          Set-Content -LiteralPath $env:WACOS_FINDER_LIVE_UNINDEXED_FIXTURE -Value 'fixture'
+          $out = cargo test --locked -p wacos-finder -- --ignored --exact busca::tests::live_this_pc_search_finishes_after_indexed_match --nocapture 2>&1
+          $rc = $LASTEXITCODE
+          $out | Select-Object -Last 28 | ForEach-Object { Write-Host $_ }
+          if ($rc -ne 0 -or ($out -join ' ') -notmatch 'test result: ok. 1 passed') {throw 'Fallback check failed'}
+      - name: Guard against a missing instance
+        if: always()
+        run: |
+          $env:WACOS_FINDER_LIVE_EVERYTHING_INSTANCE='MissingTestInstance'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $out = cargo test --locked -p wacos-finder -- --ignored --exact busca::tests::live_this_pc_search_finishes_after_indexed_match --nocapture 2>&1
+          $rc = $LASTEXITCODE
+          $out | Select-Object -Last 20 | ForEach-Object { Write-Host $_ }
+          if ($rc -ne 101 -or ($out -join ' ') -notmatch 'Everything running') {throw 'Expected missing instance assertion'}
+          exit 0
