@@ -1,0 +1,64 @@
+name: Windows regression for Bluetooth test cleanup
+on:
+  push:
+    branches: [qa/ignored-bt1-938a8dd]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Reproduce late Bluetooth completion with original test and check cleanup
+        working-directory: rust-teste
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $mock = @'
+          use std::sync::atomic::{AtomicBool, Ordering};
+          static CONNECTED: AtomicBool = AtomicBool::new(false);
+          fn has_audio_filters(_: u64) -> bool { true }
+          fn is_connected(_: u64) -> Option<bool> { Some(CONNECTED.load(Ordering::SeqCst)) }
+          fn toggle_and_wait(_: u64, target: bool, _: u64) -> bool {
+              CONNECTED.store(target, Ordering::SeqCst);
+              !target // transition timed out despite changing device, restore would succeed
+          }
+          fn main() {
+              std::env::set_var("WACOS_TEST_BT_MAC", "001122334455");
+              assert!(std::panic::catch_unwind(live_toggle_device_from_env_mac).is_err());
+              let connected = is_connected(0).unwrap();
+              println!("state after timeout: connected={connected}");
+              assert_eq!(connected, std::env::args().nth(1).unwrap() == "true");
+          }
+          '@
+          foreach ($version in 'HEAD^','HEAD') {
+            $src = (git show "$($version):rust-teste/comum/src/btaudio.rs") -join [Environment]::NewLine
+            if ($LASTEXITCODE -ne 0) {throw 'git show failed'}
+            $test = $src.Substring($src.IndexOf('fn live_toggle_device_from_env_mac()'))
+            $test = $test.Substring(0,$test.LastIndexOf('}'))
+            $expected = 'true'
+            if ($version -eq 'HEAD') {
+              $expected = 'false'
+              $helper = $src.Substring($src.IndexOf('fn round_trip('))
+              $test = $helper.Substring(0,$helper.IndexOf('#[test]')) + $test
+            }
+            $code = Join-Path $env:RUNNER_TEMP 'bt_probe.rs'
+            $exe = Join-Path $env:RUNNER_TEMP 'bt_probe.exe'
+            Set-Content -LiteralPath $code -Value ($mock + [Environment]::NewLine + $test) -Encoding utf8
+            rustc --edition 2021 $code -o $exe
+            if ($LASTEXITCODE -ne 0) {throw 'probe compile failed'}
+            & $exe $expected
+            if ($LASTEXITCODE -ne 0) {throw 'unexpected device state'}
+          }
+      - name: Common library suite
+        if: always()
+        working-directory: rust-teste
+        run: cargo test --locked -p wacos-comum
+      - name: Bluetooth regression subset
+        if: always()
+        working-directory: rust-teste
+        run: cargo test --locked -p wacos-comum btaudio::tests:: -- --nocapture
