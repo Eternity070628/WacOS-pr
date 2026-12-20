@@ -1,0 +1,17 @@
+name: WacOS focus translation checks
+on:
+  push:
+    branches: ['qa/build72-focus-translation-af6bfca']
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: windows-2025
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify generated common translation tables
+        working-directory: rust-teste
+        run: cargo test --locked -p wacos-comum
