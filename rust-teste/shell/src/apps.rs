@@ -59,6 +59,7 @@ pub struct App {
     pub ih: u32,
     /// BGRA pré-multiplicado
     pub icon: Vec<u8>,
+    pub icon_revision: u64,
     /// ícone do pacote do Mac (já tem a margem: desenha no tamanho cheio)
     pub mac: bool,
     pub launched_at: f64,
@@ -993,7 +994,7 @@ pub fn refresh() -> bool {
         let icon = chrome_window_icon(a.wins[0].hwnd);
         if !icon.is_empty() && icon != a.chrome_icon {
             a.chrome_icon = icon;
-            a.icon.clear();
+            invalidate_icon(a);
             a.mac = false;
             if !dirty.contains(&a.id) {
                 dirty.push(a.id.clone());
@@ -1008,7 +1009,7 @@ pub fn refresh() -> bool {
             && (is_iphone_mirror(&a.exe, &a.wins) != is_iphone_mirror(&a.exe, new_windows)
                 || new_windows.iter().any(|w| !a.wins.iter().any(|v| v.hwnd == w.hwnd)))
         {
-            a.icon.clear();
+            invalidate_icon(a);
             if !dirty_icons.contains(&a.id) {
                 dirty_icons.push(a.id.clone());
             }
@@ -1081,7 +1082,7 @@ pub fn refresh() -> bool {
                         }
                         if app_da_web(&a.id, &a.exe) {
                             // with the right name, the icon chosen by the user or the theme's one can be found
-                            a.icon.clear();
+                            invalidate_icon(a);
                             a.mac = false;
                             crate::dock::apps_changed(&[id2.clone()]);
                         }
@@ -1107,7 +1108,7 @@ pub fn refresh() -> bool {
     let antes = PERFIS_ANTES.swap(perfis, Ordering::Relaxed);
     if antes >= 0 && (antes >= 2) != (perfis >= 2) {
         for a in list().iter_mut().filter(|a| chrome_browser(&a.id, &a.exe)) {
-            a.icon.clear();
+            invalidate_icon(a);
             a.mac = false;
             if !dirty_icons.contains(&a.id) {
                 dirty_icons.push(a.id.clone());
@@ -1519,7 +1520,7 @@ pub fn restore_icon(name: &str, exe: &str) {
 pub fn reload_icons() {
     ICONES_TENTADOS.lock().unwrap_or_else(|e| e.into_inner()).clear();
     for a in list().iter_mut() {
-        a.icon.clear();
+        invalidate_icon(a);
         a.iw = 0;
         a.ih = 0;
         a.mac = false;
@@ -1645,6 +1646,16 @@ pub(crate) fn launcher_icon_path(name: &str, legacy_exe: &str, icon_exe: &str) -
 /// cada quadro até os ícones serem recarregados
 static ICONES_LENDO: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 static ICONES_TENTADOS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// A imagem e a tentativa de leitura pertencem à mesma revisão da fonte do ícone.
+fn invalidate_icon(a: &mut App) {
+    static NEXT_REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    a.icon.clear();
+    a.icon_revision = NEXT_REVISION.fetch_add(1, Ordering::Relaxed);
+    ICONES_TENTADOS.lock().unwrap_or_else(|e| e.into_inner()).retain(|k| {
+        k.rsplit_once('|').map(|(id, _)| id) != Some(a.id.as_str())
+    });
+}
 /// O ícone do app com pelo menos `px`. A leitura (PNG do pacote, recurso do .exe por LoadLibraryEx/SHDefExtractIcon,
 /// IShellItemImageFactory, a propriedade da janela) roda numa thread: com o disco do app ocupado ela levava segundos e
 /// segurava a thread da interface (18/12: 2 s numa abertura, com uma cópia grande no F:). Enquanto isso fica o ícone
@@ -1696,11 +1707,15 @@ pub fn ensure_icon(a: &mut App, px: i32) {
         ensure_icon_agora(&mut copia, px);
         shell::na_interface(Box::new(move || {
             ICONES_LENDO.lock().unwrap_or_else(|e| e.into_inner()).retain(|k| *k != chave);
+            let atual = |x: &App| x.id == copia.id && x.icon_revision == copia.icon_revision;
+            if !list().iter().any(atual) {
+                return; // a fonte mudou enquanto a leitura anterior estava em andamento
+            }
             ICONES_TENTADOS.lock().unwrap_or_else(|e| e.into_inner()).push(chave);
             if copia.icon.is_empty() {
                 // a thread não achou: tenta uma vez aqui, como antes (alguns ícones só saem na thread da interface:
                 // a propriedade da janela, o ícone do app da Store)
-                if let Some(x) = list().iter_mut().find(|x| x.id == copia.id && x.icon.is_empty()) {
+                if let Some(x) = list().iter_mut().find(|x| atual(x) && x.icon.is_empty()) {
                     ensure_icon_agora(x, px);
                     if !x.icon.is_empty() {
                         let id = x.id.clone();
@@ -1713,7 +1728,7 @@ pub fn ensure_icon(a: &mut App, px: i32) {
                 return;
             }
             let mut mudou = false;
-            for x in list().iter_mut().filter(|x| x.id == copia.id) {
+            for x in list().iter_mut().filter(|x| atual(x)) {
                 if x.icon.is_empty() || copia.mac || copia.iw.max(copia.ih) > x.iw.max(x.ih) {
                     (x.iw, x.ih, x.icon, x.mac) = (copia.iw, copia.ih, copia.icon.clone(), copia.mac);
                     mudou = true;
