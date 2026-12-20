@@ -1,0 +1,35 @@
+name: Check whether PR 954 already covers Dock launch presentation
+on:
+  push:
+    branches: ['qa/build72-dock-954-presentation-9b4a2ac']
+permissions:
+  contents: read
+jobs:
+  dock:
+    runs-on: windows-2025
+    timeout-minutes: 17
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Unpack official Build 72
+        run: .\.github\qa-build72\prepare.ps1
+      - name: Build Shell with the existing PR 954 Dock hunk
+        working-directory: rust-teste
+        run: |
+          $path='shell/src/bloqueio_midia.rs'
+          $raw=Get-Content -LiteralPath $path -Raw
+          $old='let user = &*(buf.as_ptr() as *const TOKEN_USER);'
+          if (!$raw.Contains($old)) {throw 'Expected Build 72 debug-only unaligned read'}
+          Set-Content -LiteralPath $path -NoNewline -Value $raw.Replace($old,'let user = (buf.as_ptr() as *const TOKEN_USER).read_unaligned();')
+          cargo build --locked -p wacos-shell
+          if ($LASTEXITCODE) {throw 'Shell compilation failed'}
+          Copy-Item -LiteralPath 'target/debug/WacOSShell.exe' -Destination $env:WA_QA_SHELL -Force
+      - name: Compare repeated Edge launches with the timing hunk
+        run: .\.github\qa-build72\repeat.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Existing-Dock-954-Edge-launches
+          path: ${{ runner.temp }}/wacos-compat/launch-*/*.png
+          retention-days: 3
