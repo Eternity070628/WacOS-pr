@@ -1,0 +1,39 @@
+name: Build 72 web wallpaper checks
+on:
+  push:
+    branches: [qa/build72-wallpaper-c2ddc01]
+permissions:
+  contents: read
+jobs:
+  wallpaper:
+    runs-on: windows-2025
+    timeout-minutes: 22
+    defaults:
+      run:
+        working-directory: rust-teste
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - name: Build and run Shell tests
+        run: cargo test --locked -p wacos-shell
+      - name: Run bundled interactive wallpaper through cover and reveal
+        if: always()
+        run: |
+          $src=(Resolve-Path 'recursos/papeis/constelacao').Path
+          $out=Join-Path $env:RUNNER_TEMP 'wallpaper'
+          cargo run --locked -p wacos-shell -- "--teste-papel=$src" "--saida=$out"
+          $status=$LASTEXITCODE
+          Get-Content -LiteralPath "$out\relatorio.txt"
+          if ($status -ne 0) {throw "Wallpaper exercise exited $status"}
+      - name: Exercise an HTML wallpaper without a prebuilt preview
+        if: always()
+        run: |
+          $fixture=Join-Path $env:RUNNER_TEMP 'animated.html'
+          Set-Content -LiteralPath $fixture -Value '<!doctype html><html><body style="margin:0;background:rgb(0,0,255)"><script>let n=0;setInterval(()=>{document.body.style.background=n++%2?"rgb(0,0,255)":"rgb(255,0,0)"},120)</script></body></html>'
+          $out=Join-Path $env:RUNNER_TEMP 'wallpaper-nostill'
+          cargo run --locked -p wacos-shell -- "--teste-papel=$fixture" "--saida=$out"
+          $status=$LASTEXITCODE
+          Get-Content -LiteralPath "$out\relatorio.txt"
+          if ($status -ne 0) {throw "HTML exercise exited $status"}
