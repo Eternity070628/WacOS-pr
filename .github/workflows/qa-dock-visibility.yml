@@ -1,0 +1,19 @@
+name: WacOS Windows Shell regression
+on:
+  push:
+    branches: ['qa/build72-dock-visibility-a600e77']
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: windows-2025
+    timeout-minutes: 18
+    defaults:
+      run:
+        working-directory: rust-teste
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify the Shell suite
+        run: cargo test --locked -p wacos-shell
