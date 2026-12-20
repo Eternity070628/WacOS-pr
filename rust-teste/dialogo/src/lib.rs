@@ -1028,3 +1028,34 @@ mod testes {
         assert_eq!(nomes_do_campo(&[r"C:\a\x.png".into(), r"C:\a\y z.jpg".into()]), r#""x.png" "y z.jpg""#);
     }
 }
+
+#[cfg(test)]
+#[test]
+fn remote_save_dialog_delivers_second_filter_to_com_client() {
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
+        let native: IFileDialog = real_factory(&CLSID_SAVE).unwrap().CreateInstance(None).unwrap();
+        let dialog: IFileDialog = WrapSave {
+            save: true, inner_save: native.cast().ok(), inner_open: None, inner: native,
+            st: RefCell::new(Estado { type_index: 1, ..Default::default() }),
+        }.into();
+        let filters = [
+            COMDLG_FILTERSPEC { pszName: w!("Word document"), pszSpec: w!("*.docx") },
+            COMDLG_FILTERSPEC { pszName: w!("PDF document"), pszSpec: w!("*.pdf") },
+        ];
+        dialog.SetFileTypes(&filters).unwrap();
+        dialog.SetFileTypeIndex(1).unwrap();
+        dialog.SetDefaultExtension(w!("docx")).unwrap();
+        dialog.Show(HWND::default()).unwrap();
+        assert_eq!(dialog.GetFileTypeIndex().unwrap(), 2);
+        let item = dialog.GetResult().unwrap();
+        let p = item.GetDisplayName(SIGDN_FILESYSPATH).unwrap();
+        let actual = p.to_string().unwrap();
+        CoTaskMemFree(Some(p.0 as *const _));
+        assert!(actual.ends_with("qa-document.pdf"), "{actual}");
+        println!("Save dialog returns PDF filter and file name to COM requester");
+        drop(item);
+        drop(dialog);
+        CoUninitialize();
+    }
+}
