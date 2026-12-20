@@ -82,6 +82,16 @@ unsafe impl Send for Agil {}
 fn de_fora(exe: &str) -> bool {
     ["chrome.exe", "msedge.exe", "brave.exe", "opera.exe", "vivaldi.exe", "firefox.exe", "code.exe", "discord.exe", "slack.exe", "spotify.exe", "teams.exe", "ms-teams.exe", "msedgewebview2.exe"].contains(&exe)
 }
+/// As listas de candidatos do IME são parte da composição; abrir outro menu
+/// tomaria o foco do campo de texto e fecharia a lista original.
+fn ui_de_entrada(exe: &str, classe: &str) -> bool {
+    ["textinputhost.exe", "inputapp.exe", "chsime.exe", "chtime.exe", "ctfmon.exe", "imebroker.exe"]
+        .iter()
+        .any(|nome| exe.eq_ignore_ascii_case(nome))
+        || matches!(classe, "IME" | "MSCTFIME UI")
+        || classe.starts_with("Microsoft.IME.")
+}
+
 #[derive(Clone)]
 struct ItemLido {
     nome: String,
@@ -201,7 +211,9 @@ unsafe fn trata(menu: &IUIAutomationElement) {
     if fw.eq_ignore_ascii_case("Win32") || fw.eq_ignore_ascii_case("Chrome") || fw.eq_ignore_ascii_case("Gecko") {
         return;
     }
-    if de_fora(&semwin::exe_do_pid(pid)) {
+    let exe = semwin::exe_do_pid(pid);
+    let classe = menu.CurrentClassName().map(|nome| nome.to_string()).unwrap_or_default();
+    if de_fora(&exe) || ui_de_entrada(&exe, &classe) {
         return;
     }
     let Ok(uia) = CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER) else { return };
@@ -212,6 +224,14 @@ unsafe fn trata(menu: &IUIAutomationElement) {
         let p = POINT { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 };
         janela = WindowFromPoint(p);
         janela = GetAncestor(janela, GA_ROOT);
+    }
+    if !janela.0.is_null() {
+        // Alguns provedores reportam um elemento sem classe própria. Confira
+        // também a janela do popup antes de ler ou mexer no menu.
+        let raiz = GetAncestor(janela, GA_ROOT);
+        if ui_de_entrada(&semwin::exe_de(raiz), &shell::class_name(raiz)) {
+            return;
+        }
     }
     LENDO.store(true, Ordering::SeqCst);
     let itens = le_itens(&uia, menu, 0);
@@ -273,5 +293,25 @@ unsafe fn trata(menu: &IUIAutomationElement) {
         if IsWindow(janela).as_bool() && IsWindowVisible(janela).as_bool() {
             let _ = SetWindowPos(janela, None, antes.left, antes.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
         }
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::ui_de_entrada;
+
+    #[test]
+    fn ignores_ime_candidate_windows_even_when_the_provider_is_in_the_app() {
+        assert!(ui_de_entrada("notepad.exe", "Microsoft.IME.UIManager.CandidateWindow.Host"));
+        assert!(ui_de_entrada("notepad.exe", "Microsoft.IME.CandidateWindow.View"));
+        assert!(ui_de_entrada("notepad.exe", "MSCTFIME UI"));
+    }
+
+    #[test]
+    fn ignores_system_text_input_but_keeps_ordinary_winui_menus() {
+        assert!(ui_de_entrada("ChsIME.exe", "Popup"));
+        assert!(ui_de_entrada("TextInputHost.exe", "Windows.UI.Core.CoreWindow"));
+        assert!(!ui_de_entrada("notepad.exe", "MenuFlyout"));
+        assert!(!ui_de_entrada("explorer.exe", "XamlExplorerHostIslandWindow"));
     }
 }
