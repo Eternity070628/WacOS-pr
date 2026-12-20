@@ -1,0 +1,44 @@
+name: WacOS Launchpad bright-wallpaper regression
+on:
+  push:
+    branches: ['qa/build72-launchpad-contrast-bd187b6']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: windows-2025
+    timeout-minutes: 26
+    env:
+      WA_QA_MODE: launchpad
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Unpack the official Build 72
+        run: .\.github\qa-build72\prepare.ps1
+      - name: Reproduce on official Build 72
+        shell: powershell
+        env:
+          QA_EXPECT_DARK: 'no'
+        run: |
+          .\.github\qa-build72\visual.ps1
+          Get-ChildItem -LiteralPath $env:WA_QA_HOME -Filter '*-grid-*.png' | Rename-Item -NewName { 'baseline-' + $_.Name }
+      - name: Run Shell tests and build the candidate
+        working-directory: rust-teste
+        run: |
+          cargo test --locked -p wacos-shell
+          if ($LASTEXITCODE) { throw 'Shell tests failed' }
+          cargo build --locked --release -p wacos-shell
+          if ($LASTEXITCODE) { throw 'Shell build failed' }
+          Copy-Item -LiteralPath 'target/release/WacOSShell.exe' -Destination $env:WA_QA_SHELL -Force
+      - name: Verify Golden Gate and Sequoia against the same wallpaper
+        shell: powershell
+        env:
+          QA_EXPECT_DARK: 'yes'
+        run: .\.github\qa-build72\visual.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: launchpad-bright-wallpaper
+          path: ${{ runner.temp }}/wacos-compat/*-grid-*.png
+          retention-days: 4
