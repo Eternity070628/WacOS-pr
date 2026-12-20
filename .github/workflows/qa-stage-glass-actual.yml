@@ -1,0 +1,34 @@
+name: WacOS Stage Manager hit test and real glass startup
+on:
+  push:
+    branches: ['qa/build72-stage-glass-actual-bf9e3b1']
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            program: stage
+          - os: windows-2025
+            program: glass
+          - os: windows-11-arm
+            program: glass
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Unpack official Build 72
+        run: .\.github\qa-build72\prepare.ps1
+      - name: Run the desktop checkpoint
+        run: '& ".\.github\qa-build72\${{ matrix.program }}.ps1"'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Desktop-${{ matrix.os }}-${{ matrix.program }}
+          path: ${{ runner.temp }}/wacos-compat/*.png
+          retention-days: 3
