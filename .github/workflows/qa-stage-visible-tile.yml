@@ -1,0 +1,24 @@
+name: WacOS Stage Manager restore from a visible thumbnail
+on:
+  push:
+    branches: ['qa/build72-stage-visible-tile-bf9e3b1']
+permissions:
+  contents: read
+jobs:
+  stage:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Unpack official Build 72
+        run: .\.github\qa-build72\prepare.ps1
+      - name: Click the visible thumbnail card interiors
+        run: .\.github\qa-build72\stage.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Stage-thumbnail-restoration
+          path: ${{ runner.temp }}/wacos-compat/*.png
+          retention-days: 3
