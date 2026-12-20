@@ -1,0 +1,24 @@
+name: WacOS file dialog validation regression
+on:
+  push:
+    branches: ['qa/build72-veto-80a6fa0']
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: windows-2025
+    timeout-minutes: 18
+    defaults:
+      run:
+        working-directory: rust-teste
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Dialog regressions
+        run: cargo test --locked -p wacos-dialogo
+      - name: Verify the 32-bit dialog wrapper
+        run: |
+          rustup target add i686-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw '32-bit target setup failed' }
+          cargo test --locked -p wacos-dialogo --target i686-pc-windows-msvc
