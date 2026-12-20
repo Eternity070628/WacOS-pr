@@ -1,0 +1,37 @@
+name: WacOS Build 72 file type smoke
+on:
+  push:
+    branches: ['qa/build72-compat-save-roundtrip-bf9e3b1']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 9
+    defaults:
+      run:
+        working-directory: rust-teste
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build a deterministic Finder result fixture
+        run: |
+          $deps = Join-Path $PWD 'target\debug\deps'
+          New-Item -ItemType Directory -Path $deps -Force | Out-Null
+          $fixture = Join-Path $env:RUNNER_TEMP 'finder-qa.rs'
+          @'
+          fn main() {
+              let args: Vec<_> = std::env::args_os().collect();
+              let result = args.windows(2).find(|v| v[0] == "--resultado").unwrap();
+              let path = std::env::temp_dir().join("qa-document.pdf");
+              if let Some(initial) = args.windows(2).find(|v| v[0] == "--tipo") {
+                  assert_eq!(initial[1], "0");
+              }
+              std::fs::write(&result[1], format!("{}\ntipo=1\n", path.display())).unwrap();
+          }
+          '@ | Set-Content -LiteralPath $fixture -Encoding utf8
+          rustc $fixture -o (Join-Path $deps 'WacOSFinder.exe')
+          if ($LASTEXITCODE -ne 0) { throw 'Fixture compile failed' }
+      - name: Exercise the Save dialog COM round-trip
+        run: cargo test --locked -p wacos-dialogo remote_save_dialog_delivers_second_filter_to_com_client -- --nocapture --test-threads=1
