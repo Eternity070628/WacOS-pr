@@ -1,0 +1,30 @@
+name: WacOS Build 72 dark menus and light UI rendering
+on:
+  push:
+    branches: ['qa/build72-menu-launchpad-frame-visuals-bf9e3b1']
+permissions:
+  contents: read
+jobs:
+  ui:
+    runs-on: windows-2025
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        style: [menubar, launchpad, frames]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Unpack official Build 72
+        run: .\.github\qa-build72\prepare.ps1
+      - name: Compare published window rendering on controlled themes
+        env:
+          WA_QA_MODE: ${{ matrix.style }}
+        run: .\.github\qa-build72\visual.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Visual-${{ matrix.style }}
+          path: ${{ runner.temp }}/wacos-compat/*.png
+          retention-days: 3
