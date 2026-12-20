@@ -1,0 +1,35 @@
+name: WacOS Build 72 Settings flyouts and typing cursor
+on:
+  push:
+    branches: ['qa/build72-settings-flyout-cursor-bf9e3b1']
+permissions:
+  contents: read
+jobs:
+  reproduce:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-11-arm
+            shell: powershell
+            test: settings
+          - os: windows-2025
+            shell: pwsh
+            test: cursor
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Unpack the official Build 72 package
+        run: .\.github\qa-build72\prepare.ps1
+      - name: Compare Windows behavior with and without WacOS
+        shell: ${{ matrix.shell }}
+        run: '& ".\.github\qa-build72\${{ matrix.test }}.ps1"'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: UI-${{ matrix.test }}-evidence
+          path: ${{ runner.temp }}/wacos-compat/*.png
+          retention-days: 3
