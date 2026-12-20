@@ -1,0 +1,22 @@
+name: Build 72 IME candidate regression
+on:
+  push:
+    branches: [qa/build72-ime-8464b55]
+permissions:
+  contents: read
+jobs:
+  shell:
+    runs-on: windows-2025
+    timeout-minutes: 18
+    defaults:
+      run:
+        working-directory: rust-teste
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Run tests covering the IME exclusion and ordinary menus
+        run: cargo test --locked -p wacos-shell menus_uia::testes -- --nocapture
+      - name: Run the Shell suite
+        if: always()
+        run: cargo test --locked -p wacos-shell
