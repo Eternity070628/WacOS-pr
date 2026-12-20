@@ -1,0 +1,25 @@
+name: WacOS Edge media fullscreen and background attention
+on:
+  push:
+    branches: ['qa/build72-edge-video-attention-v2-bf9e3b1']
+permissions:
+  contents: read
+jobs:
+  edge:
+    runs-on: windows-2025
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Unpack official Build 72
+        run: .\.github\qa-build72\prepare.ps1
+      - name: Exercise video fullscreen and actual Edge attention
+        shell: powershell
+        run: .\.github\qa-build72\edge.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Edge-video-and-attention
+          path: ${{ runner.temp }}/wacos-compat/*.png
+          retention-days: 4
