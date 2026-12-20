@@ -1,0 +1,32 @@
+name: WacOS Win11 Stage Manager at display scale and first-start glass
+on:
+  push:
+    branches: ['qa/build72-windows11-scale-glass-bf9e3b1']
+permissions:
+  contents: read
+jobs:
+  windows11:
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [stage, glass]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Unpack official Build 72
+        run: .\.github\qa-build72\prepare.ps1
+      - if: matrix.target == 'stage'
+        name: Select 150 percent through Windows Display Settings
+        shell: powershell
+        run: .\.github\qa-build72\scale.ps1
+      - name: Check native Windows 11 desktop
+        run: '& ".\.github\qa-build72\${{ matrix.target }}.ps1"'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Win11-${{ matrix.target }}-evidence
+          path: ${{ runner.temp }}/wacos-compat/*.png
+          retention-days: 3
