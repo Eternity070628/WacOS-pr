@@ -1,0 +1,24 @@
+name: Dock launch compositor and layered capture comparison
+on:
+  push:
+    branches: ['qa/build72-dock-layered-frame-evidence-bf9e3b1']
+permissions:
+  contents: read
+jobs:
+  dock:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Unpack official Build 72
+        run: .\.github\qa-build72\prepare.ps1
+      - name: Record each frame with its Win32 window geometry and visibility
+        run: .\.github\qa-build72\repeat.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Dock-launch-layered-capture
+          path: ${{ runner.temp }}/wacos-compat/launch-*/*.png
+          retention-days: 3
