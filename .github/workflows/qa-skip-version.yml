@@ -1,0 +1,49 @@
+name: WacOS skip-one-release checks
+on:
+  push:
+    branches: ['qa/build72-skip-version-1ac93ff']
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: windows-2025
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Exercise automatic and manual update policy against mocked releases
+        run: |
+          $env:APPDATA=Join-Path $env:RUNNER_TEMP 'skip-release-appdata'
+          $bin=Join-Path $env:RUNNER_TEMP 'skip-release-bin'
+          $prefs=Join-Path $env:APPDATA 'Shell'
+          New-Item -ItemType Directory -Path $prefs,$bin | Out-Null
+          Set-Content -LiteralPath "$prefs\ajustes.txt" -Value @('atualizacao_automatica=1','atualizacao_ignorada=build-72')
+          Set-Content -LiteralPath "$bin\versao.txt" -Value 'build-71'
+          $script=(Resolve-Path 'tools/atualizar-github.ps1').Path
+          function Invoke-RestMethod {
+            param($Headers,$Uri,$TimeoutSec)
+            [pscustomobject]@{tag_name=$env:WACOS_QA_BUILD;assets=@()}
+          }
+          $env:WACOS_QA_BUILD='build-72'
+          $output=& $script -Automatica -Bin $bin 6>&1
+          if (($output -join ' ') -notmatch 'WacOS build-72 was skipped') {throw 'Automatic update did not skip the selected build'}
+          $report=Join-Path $env:RUNNER_TEMP 'skip-check.txt'
+          & $script -Verificar -Bin $bin -Saida $report
+          if ((Get-Content -LiteralPath $report) -notcontains 'novo=build-72') {throw 'Software Update cannot show the skipped build'}
+          function Assert-Offer([bool]$automatic,$expected) {
+            try {
+              & $script -Automatica:$automatic -Bin $bin
+            } catch {
+              if ($_.Exception.Message.Contains("No WacOS package for $expected.")) {return}
+              throw
+            }
+            throw "Expected $expected to reach package selection"
+          }
+          Assert-Offer $false 'build-72'
+          $env:WACOS_QA_BUILD='build-73'
+          Assert-Offer $true 'build-73'
+          Write-Host 'Only the automatic build-72 install was skipped'
+      - name: Common, Shell and Settings regression tests
+        working-directory: rust-teste
+        run: cargo test --locked -p wacos-comum -p wacos-shell -p wacos-ajustes
