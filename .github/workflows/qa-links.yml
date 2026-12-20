@@ -1,0 +1,34 @@
+name: WacOS Windows file link regression
+on:
+  push:
+    branches: ['qa/build72-links-8b58b32']
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: rust-teste
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Reproduce link loss with the old copy branch
+        run: |
+          $p='apps/finder/src/fileops.rs'
+          $good=Get-Content -LiteralPath $p -Raw
+          $old=$good.Replace('return copy_symlink(src, dst, md.file_type(), replace);','return Ok(());')
+          if ($old -eq $good) {throw 'Missing baseline'}
+          Set-Content -LiteralPath $p -NoNewline -Value $old
+          $PSNativeCommandUseErrorActionPreference=$false
+          try {
+            $r=cargo test --locked -p wacos-finder cross_volume_fallback_preserves_links -- --nocapture 2>&1
+            $code=$LASTEXITCODE
+            $r | Select-Object -Last 28 | ForEach-Object {Write-Host $_}
+            if ($code -ne 101 -or ($r -join ' ') -notmatch 'fileops::tests::cross_volume_fallback_preserves_links_and_leaves_targets_alone \.\.\. FAILED') {throw 'Expected reproduction missing'}
+          } finally {git restore --worktree -- $p}
+          exit 0
+      - name: Verify link copy, failed-collision safety, and Finder
+        run: cargo test --locked -p wacos-finder
