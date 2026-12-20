@@ -1,0 +1,33 @@
+name: WacOS Build 72 pinned apps and cursor retry
+on:
+  push:
+    branches: ['qa/build72-warp-icon-window-restored-bf9e3b1']
+permissions:
+  contents: read
+jobs:
+  retry:
+    runs-on: windows-2025
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [warp]
+    env:
+      WA_QA_APP: ${{ matrix.scenario }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Unpack official Build 72
+        run: .\.github\qa-build72\prepare.ps1
+      - name: Run focused reproduction
+        shell: powershell
+        run: |
+          if ($env:WA_QA_APP -eq 'cursor') { .\.github\qa-build72\cursor.ps1 }
+          else { .\.github\qa-build72\app.ps1 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Build72-retry-${{ matrix.scenario }}
+          path: ${{ runner.temp }}/wacos-compat/*.png
+          retention-days: 4
