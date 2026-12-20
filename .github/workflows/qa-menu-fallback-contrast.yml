@@ -1,0 +1,44 @@
+name: WacOS glass menu fallback contrast
+on:
+  push:
+    branches: ['qa/build72-menu-fallback-contrast-165d3fd']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: windows-2025
+    timeout-minutes: 26
+    env:
+      WA_QA_MODE: menubar
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Unpack the official Build 72
+        run: .\.github\qa-build72\prepare.ps1
+      - name: Reproduce on official Build 72
+        shell: powershell
+        env:
+          QA_EXPECT_DARK: 'no'
+        run: |
+          .\.github\qa-build72\visual.ps1
+          Get-ChildItem -LiteralPath $env:WA_QA_HOME -Filter '*.png' | Rename-Item -NewName { 'baseline-' + $_.Name }
+      - name: Run Shell tests and build the candidate
+        working-directory: rust-teste
+        run: |
+          cargo test --locked -p wacos-shell
+          if ($LASTEXITCODE) { throw 'Shell tests failed' }
+          cargo build --locked --release -p wacos-shell
+          if ($LASTEXITCODE) { throw 'Shell build failed' }
+          Copy-Item -LiteralPath 'target/release/WacOSShell.exe' -Destination $env:WA_QA_SHELL -Force
+      - name: Check menu contrast in light and dark modes
+        shell: powershell
+        env:
+          QA_EXPECT_DARK: 'yes'
+        run: .\.github\qa-build72\visual.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: menubar-bright-wallpaper
+          path: ${{ runner.temp }}/wacos-compat/*.png
+          retention-days: 4
