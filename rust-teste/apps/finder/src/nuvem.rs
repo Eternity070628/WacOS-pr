@@ -89,6 +89,7 @@ struct Cache{
     roots:Vec<Raiz>,
     prefixes:Vec<String>,
     visible:Vec<String>,
+    frame: Vec<String>,
     values:Estados,
     last:Option<Instant>,
     discovery:Option<Instant>,
@@ -119,17 +120,29 @@ fn pertence(p: &str, prefixes: &[String]) -> bool {
     prefixes.iter().any(|root| lower.starts_with(root) || lower == root.trim_end_matches('\\'))
 }
 
-pub fn linhas<'a>(items: impl Iterator<Item = &'a crate::base::Entry>) {
-    CACHE.with_borrow_mut(|c|{
-        let paths: Vec<_> = items.filter(|e| e.placeholder_nuvem || pertence(&e.path, &c.prefixes))
-            .map(|e| e.path.clone()).collect();
-        if paths!=c.visible{
-            c.visible=paths;
-            c.last=None;
-            if crate::modo_foto(){c.values=consultar(c.visible.clone())}
-            else { c.values.retain(|p,_| c.visible.contains(p)); }
+pub fn observar(e: &crate::base::Entry) {
+    CACHE.with_borrow_mut(|c| {
+        if (e.placeholder_nuvem || (!c.prefixes.is_empty() && pertence(&e.path, &c.prefixes)))
+            && !c.frame.contains(&e.path)
+        {
+            c.frame.push(e.path.clone());
         }
-    })
+    });
+}
+
+pub fn terminar_quadro() {
+    CACHE.with_borrow_mut(|c| {
+        if c.frame != c.visible {
+            std::mem::swap(&mut c.visible, &mut c.frame);
+            c.last = None;
+            if crate::modo_foto() {
+                c.values = consultar(c.visible.clone());
+            } else {
+                c.values.retain(|p, _| c.visible.contains(p));
+            }
+        }
+        c.frame.clear();
+    });
 }
 pub fn estado(p:&str)->Option<Estado>{CACHE.with_borrow(|c|c.values.get(p).copied())}
 
@@ -143,11 +156,12 @@ pub fn tick(){
     CACHE.with_borrow_mut(|c|{
         if let Some(rx)=&c.pending{
             match rx.try_recv(){
-                Ok((roots,values))=>{
+                Ok((roots,mut values))=>{
                     if let Some(v)=roots{
                         sidebar=c.roots!=v;
                         c.roots=v;
                     }
+                    values.retain(|path, _| c.visible.contains(path));
                     redraw=c.values!=values;
                     c.values=values;
                 }
@@ -157,10 +171,13 @@ pub fn tick(){
             c.pending=None;
         }
         let discovery=c.discovery.is_none_or(|t|t.elapsed()>=Duration::from_secs(60));
-        let refresh=s().view==crate::base::View::List && !c.visible.is_empty() && c.last.is_none_or(|t|t.elapsed()>=Duration::from_secs(3));
+        let refresh = !c.visible.is_empty() && c.last.is_none_or(|t| t.elapsed() >= Duration::from_secs(3));
         if !refresh && !discovery{return}
         if discovery{c.discovery=Some(Instant::now())}
-        let paths=if refresh || (discovery && s().view==crate::base::View::List){c.last=Some(Instant::now());c.visible.clone()}else{vec![]};
+        let paths = if c.visible.is_empty() { Vec::new() } else {
+            c.last = Some(Instant::now());
+            c.visible.clone()
+        };
         let (tx,rx)=mpsc::channel();
         if std::thread::Builder::new().spawn(move||unsafe{
             if CoInitializeEx(None,COINIT_MULTITHREADED).is_err(){return}
@@ -217,12 +234,15 @@ mod tests {
             Entry { path: r"D:\Local\item".into(), ..Default::default() },
         ];
         CACHE.with_borrow_mut(|c| c.prefixes = vec![r"d:\cloud\".into()]);
-        linhas(items.iter());
+        for item in &items { observar(item); }
+        observar(&items[0]); // the same entry may appear in more than one column
+        terminar_quadro();
         CACHE.with_borrow_mut(|c| {
             assert_eq!(c.visible, [items[0].path.clone(), items[1].path.clone()]);
             c.values.insert(items[0].path.clone(), Local);
         });
-        linhas(items[1..].iter());
+        for item in &items[1..] { observar(item); }
+        terminar_quadro();
         assert_eq!(estado(&items[0].path), None);
     }
 }

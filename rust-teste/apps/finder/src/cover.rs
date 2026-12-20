@@ -109,9 +109,6 @@ pub unsafe fn draw_list_rows(rt: &ID2D1RenderTarget, pal: &Palette, b: &ID2D1Sol
     let (mut n, mut last_bottom) = (0, 0.0);
     let active = s().win_active;
     let rows = s().rows.clone();
-    let items = &s().items;
-    crate::nuvem::linhas(rows.iter().filter(|r| r.item >= 0 && r.y + r.h + dy >= c.top && r.y + dy <= c.bottom)
-        .map(|r| &items[r.item as usize]));
     for row in &rows {
         last_bottom = row.y + row.h;
         if row.y + row.h + dy < (if items_scene() { 0.0 } else { c.top }) || row.y + dy > c.bottom {
@@ -130,6 +127,7 @@ pub unsafe fn draw_list_rows(rt: &ID2D1RenderTarget, pal: &Palette, b: &ID2D1Sol
         }
         let i = row.item as usize;
         let e = s().items[i].clone();
+        crate::nuvem::observar(&e);
         let rr_ = rf(c.left + 8.0, top, c.right - 8.0, bottom);
         let sel_active = e.sel && active;
         if e.sel && leo {
@@ -222,6 +220,9 @@ pub unsafe fn draw_column(rt: &ID2D1RenderTarget, pal: &Palette, b: &ID2D1SolidC
     let c = content_rect();
     let bb = br(b);
     let tf_row = s().f.row.clone();
+    if x >= c.right || x + col_w() <= c.left {
+        return;
+    }
     for (j, e) in items.iter().enumerate() {
         let top = c.top + 4.0 + j as f32 * ROW_H - scroll;
         if top + ROW_H < c.top {
@@ -230,6 +231,7 @@ pub unsafe fn draw_column(rt: &ID2D1RenderTarget, pal: &Palette, b: &ID2D1SolidC
         if top > c.bottom {
             break;
         }
+        crate::nuvem::observar(e);
         let rr_ = rf(x + 6.0, top, x + col_w() - 6.0, top + ROW_H);
         let sel = selected(j);
         let blue = sel && active && s().win_active;
@@ -244,12 +246,17 @@ pub unsafe fn draw_column(rt: &ID2D1RenderTarget, pal: &Palette, b: &ID2D1SolidC
             draw_entry_icon(rt, e, rf(x + 12.0, cy - ICON / 2.0, x + 12.0 + ICON, cy + ICON / 2.0), b);
         }
         let dots = tag_dots_width(e.tags);
+        let mut right = x + col_w() - 22.0;
+        if let Some(status) = crate::nuvem::estado(&e.path) {
+            draw_sync(rt, b, status, right - 8.0, cy);
+            right -= 17.0;
+        }
         if j as i32 != skip_label {
             b.SetColor(&dim_color(if blue { col(1.0, 1.0, 1.0, 1.0) } else { pal.text }, e.hidden, if blue { 0.85 } else { 0.55 }));
-            name_text(rt, &e.label, &tf_row, rf(x + if s().col_icons { 35.0 } else { 14.0 }, top, x + col_w() - 22.0 - if dots > 0.0 { dots + 6.0 } else { 0.0 }, top + ROW_H), &bb);
+            name_text(rt, &e.label, &tf_row, rf(x + if s().col_icons { 35.0 } else { 14.0 }, top, right - if dots > 0.0 { dots + 6.0 } else { 0.0 }, top + ROW_H), &bb);
         }
         if dots > 0.0 {
-            draw_tag_dots(rt, b, x + col_w() - 24.0 - dots, cy, e.tags, if sel { if blue { pal.accent } else { pal.inactive_sel } } else { pal.content });
+            draw_tag_dots(rt, b, right - 2.0 - dots, cy, e.tags, if sel { if blue { pal.accent } else { pal.inactive_sel } } else { pal.content });
         }
         if e.dir {
             b.SetColor(&dim_color(if blue { col(1.0, 1.0, 1.0, 0.9) } else { pal.text2 }, e.hidden, if blue { 0.85 } else { 0.55 }));
@@ -515,9 +522,17 @@ pub unsafe fn draw_gallery_view(rt: &ID2D1RenderTarget, pal: &Palette, b: &ID2D1
         if e.sel || i == s().drop_hi {
             stroke_rr(rt, b, inflate(ir, 4.0), 7.0, if e.sel && s().win_active { pal.accent } else { pal.inactive_sel }, 2.5);
         }
-        draw_entry_icon(rt, &e, ir, b);
+        draw_icon_with_cloud_status(rt, b, &e, ir);
     }
 }
+unsafe fn draw_icon_with_cloud_status(rt: &ID2D1RenderTarget, b: &ID2D1SolidColorBrush, e: &Entry, rect: RectF) {
+    crate::nuvem::observar(e);
+    draw_entry_icon(rt, e, rect, b);
+    if let Some(status) = crate::nuvem::estado(&e.path) {
+        draw_sync(rt, b, status, rect.right - 4.0, rect.bottom - 3.0);
+    }
+}
+
 pub unsafe fn draw_icon_grid(rt: &ID2D1RenderTarget, pal: &Palette, b: &ID2D1SolidColorBrush) {
     let (_, sh) = client_dip();
     let cols_ = columns();
@@ -534,7 +549,7 @@ pub unsafe fn draw_icon_grid(rt: &ID2D1RenderTarget, pal: &Palette, b: &ID2D1Sol
         if e.sel || i == s().drop_hi {
             fill_rr(rt, b, inflate(ir, 5.0), 7.0, if i == s().drop_hi { col(pal.accent.r, pal.accent.g, pal.accent.b, 0.25) } else { pal.sel_icon });
         }
-        draw_entry_icon(rt, &e, ir, b);
+        draw_icon_with_cloud_status(rt, b, &e, ir);
         if i == s().rename_idx {
             i += 1;
             continue;
@@ -589,6 +604,7 @@ pub unsafe fn draw_items(rt: &ID2D1RenderTarget, pal: &Palette, b: &ID2D1SolidCo
         View::Gallery => draw_gallery_view(rt, pal, b),
         View::Icons => draw_icon_grid(rt, pal, b),
     }
+    crate::nuvem::terminar_quadro();
     if s().drag == Drag::Band {
         // retângulo de seleção
         let dy = c.top - s().scroll;
