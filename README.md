@@ -56,6 +56,15 @@ again). Quit anytime with `Ctrl+Alt+Shift+F12`; `Ctrl+Alt+Shift+F11` is the emer
 If the cursor stutters over the desktop in Tahoe or Golden Gate, turn off **Real Glass (refraction)** in System
 Settings, or turn off AMD FreeSync for `WacOSShell.exe` only ([#425](https://github.com/renzyxreal/WacOS/issues/425)).
 
+## Lock screen and sign-in
+
+Desktop themes apply after you sign in. **System Settings > Lock Screen** previews the WacOS clock and wallpaper
+inside the current session. Press **Esc** to close the preview. **Win+L** opens the Windows lock screen.
+
+AuthUX is a separate experimental component for the real sign-in screen. When your release package includes
+`tools\authux`, consult that component's compatibility information for your exact Windows build before using it.
+An Insider build needs its own compatibility check.
+
 ## Is it safe?
 
 The full source is in this repository, there's no telemetry or account, and it installs for your user only, with no
