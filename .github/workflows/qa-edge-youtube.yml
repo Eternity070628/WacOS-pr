@@ -1,0 +1,24 @@
+name: Edge launch and YouTube full-screen
+on:
+  push:
+    branches: ['qa/build72-edge-youtube-bf9e3b1']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Unpack official Build 72
+        run: .\.github\qa-build72\prepare.ps1
+      - name: Reproduce the reported behavior
+        run: .\.github\qa-build72\edge.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Edge3
+          path: ${{ runner.temp }}/wacos-compat/*.png
+          retention-days: 3
