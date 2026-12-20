@@ -834,6 +834,7 @@ pub fn atualizacao() -> Page {
         u.erro = tr("não deu para conferir agora");
     }
     let tem = u.state == 2 && u.erro.is_empty() && comum::versao::newer(&u.novo, &u.atual);
+    let ignorada = tem && comum::versao::same_build(&u.novo, &setting("atualizacao_ignorada", ""));
     let mut rows = vec![
         value_s("Versão instalada", &if u.atual.is_empty() { tr(if u.state == 2 { "desconhecida" } else { "Procurando…" }) } else { u.atual.clone() }),
         value_s("Versão mais nova", &if u.state == 1 {
@@ -844,7 +845,17 @@ pub fn atualizacao() -> Page {
             format!("{}{}", u.novo, if u.data.is_empty() { String::new() } else { format!(" ({})", u.data) })
         }),
     ];
-    if tem {
+    if ignorada {
+        rows.push(button(
+            &format!("{} {}", u.novo, tr_pick("ignorada", "skipped")),
+            &tr_pick("Oferecer novamente", "Offer Again"),
+            || {
+                set_setting("atualizacao_ignorada", "");
+                rebuild();
+            },
+            "",
+        ));
+    } else if tem {
         let label = if u.faltam.is_empty() { tr("Há uma versão nova do WacOS.") } else { format!("{}{}", u.faltam.len(), tr(if u.faltam.len() == 1 { " mudança para instalar." } else { " mudanças para instalar." })) };
         rows.push(button(&label, "Atualizar Agora", || {
             // o instalador do WacOS (WacOSSetup.exe, na pasta da instalação): baixa, confere e instala, com janela própria
@@ -870,6 +881,16 @@ pub fn atualizacao() -> Page {
                 }
             }
         }, ""));
+        let versao = u.novo.clone();
+        rows.push(button(
+            &tr_pick("As próximas versões continuam disponíveis.", "Later releases will still be offered."),
+            &tr_pick("Pular esta versão", "Skip This Version"),
+            move || {
+                set_setting("atualizacao_ignorada", &versao);
+                rebuild();
+            },
+            "",
+        ));
     } else if u.state == 2 && u.erro.is_empty() {
         rows.push(note(&tr("O WacOS está atualizado.")));
     }

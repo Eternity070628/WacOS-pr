@@ -10,7 +10,7 @@
 #     atual=<installed version>  novo=<latest version>  data=<its date>  erro=<reason>  commit=<message> (what is missing)
 #  without -Verificar: downloads the .zip, extracts it to a temp folder and runs its instalar.ps1 -Atualizar -Silencioso
 #     (replaces only programs, icons, sounds and tools; settings stay)
-param([switch]$Verificar, [string]$Saida = '', [string]$Bin = '')
+param([switch]$Verificar, [string]$Saida = '', [string]$Bin = '', [switch]$Automatica)
 $ErrorActionPreference = 'Stop'
 # where to look, in order: name, list of the latest version, and the only place its package may come from
 $fontes = @(
@@ -57,6 +57,19 @@ $currentBuild = Get-WacOSBuild $atual
 $nextBuild = Get-WacOSBuild $novo
 if ($null -eq $currentBuild -or $null -eq $nextBuild) { Erro 'Could not compare WacOS build numbers.' }
 if ($nextBuild -le $currentBuild) { Fim 'WacOS is up to date.' }
+
+# An automatic check can finish after the user has skipped this particular build.
+if ($Automatica -and $env:APPDATA) {
+    $prefs = Join-Path $env:APPDATA 'Shell\ajustes.txt'
+    if (Test-Path -LiteralPath $prefs -PathType Leaf) {
+        $skipTag = ''
+        foreach ($line in Get-Content -LiteralPath $prefs -Encoding utf8) {
+            if ($line -cmatch '^atualizacao_ignorada=(.*)$') { $skipTag = $Matches[1] }
+        }
+        $skipBuild = Get-WacOSBuild $skipTag
+        if ($null -ne $skipBuild -and $skipBuild -eq $nextBuild) { Fim "WacOS $novo was skipped." 0 }
+    }
+}
 
 # what changes: the release notes
 $msgs = @()

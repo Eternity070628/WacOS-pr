@@ -91,7 +91,9 @@ fn checar() {
         log!("atualização: não deu para conferir ({erro})");
         return;
     }
-    if !comum::versao::newer(&novo, &atual) {
+    if !comum::versao::newer(&novo, &atual)
+        || comum::versao::same_build(&novo, &shell::setting("atualizacao_ignorada", ""))
+    {
         return;
     }
     *ACHADO.lock().unwrap() = (atual, novo, n);
@@ -183,7 +185,7 @@ pub fn handle(m: u32) -> bool {
         return false;
     }
     let (atual, novo, n) = ACHADO.lock().unwrap().clone();
-    if novo.is_empty() {
+    if novo.is_empty() || comum::versao::same_build(&novo, &shell::setting("atualizacao_ignorada", "")) {
         return true;
     }
     if shell::setting("atualizacao_automatica", "0") != "0" {
@@ -214,7 +216,7 @@ pub fn handle(m: u32) -> bool {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
             match std::process::Command::new("powershell.exe")
-                .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", &script])
+                .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", &script, "-Automatica"])
                 .creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS)
                 .status()
             {

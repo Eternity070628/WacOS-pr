@@ -7,6 +7,10 @@ pub fn build(tag: &str) -> Option<u64> {
     n.parse().ok()
 }
 
+pub fn same_build(a: &str, b: &str) -> bool {
+    matches!((build(a), build(b)), (Some(a), Some(b)) if a == b)
+}
+
 pub fn newer(candidate: &str, installed: &str) -> bool {
     matches!((build(candidate), build(installed)), (Some(next), Some(now)) if next > now)
 }
@@ -21,6 +25,14 @@ mod tests {
         assert!(!newer("build-69", "build-70"));
         assert!(!newer("build-70", "build-70"));
         assert!(!newer("build-070", "build-70"));
+    }
+
+    #[test]
+    fn ignoring_a_release_matches_only_that_build() {
+        assert!(same_build("build-072", "build-72"));
+        assert!(!same_build("build-72", "build-73"));
+        assert!(!same_build("", ""));
+        assert!(!same_build("build-73-preview", "build-73"));
     }
 
     #[test]
