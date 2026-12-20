@@ -1,0 +1,58 @@
+name: Build 72 web wallpaper coverage transitions
+on:
+  push:
+    branches: [qa/build72-wall-states-c2ddc01]
+permissions:
+  contents: read
+jobs:
+  wallpaper:
+    runs-on: windows-2025
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [baseline, fixed]
+    defaults:
+      run:
+        working-directory: rust-teste
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - name: Build wallpaper motor and verify pause and resume across cover
+        env:
+          EXPECTATION: ${{ matrix.mode }}
+        run: |
+          if ($env:EXPECTATION -eq 'baseline') {
+            git restore '--source=HEAD^^' --worktree -- shell/src/papel_din_motor.rs
+            if ($LASTEXITCODE) { throw 'Baseline source unavailable' }
+          }
+          function Check-WebWallpaper([string]$src,[string]$out) {
+            $PSNativeCommandUseErrorActionPreference=$false
+            $lines=cargo run --locked -p wacos-shell -- "--teste-papel=$src" "--saida=$out" 2>&1
+            $runExit=$LASTEXITCODE
+            $lines | Select-Object -Last 8 | ForEach-Object {Write-Host $_}
+            $report=Get-Content -LiteralPath "$out\relatorio.txt"
+            $report | Write-Host
+            $all=$report -join [Environment]::NewLine
+            $side=Get-Content -LiteralPath "$out\teste.log"
+            $pauseIndex=0
+            for($i=0;$i -lt $side.Count;$i++) { if ($side[$i] -match 'página pausada:') { $pauseIndex=$i; break } }
+            if (($all -notmatch '1\. motor.*mostrando true') -or ($all -notmatch '3\. coberta:.*Pausado') -or ($all -notmatch '4\. descoberta: Tocando') -or ($all -notmatch '5\. pausado.*código 0.*mostrando false; quadro parado Some') -or ($all -notmatch '7\. desligado:.*ainda rodando: false') -or !$pauseIndex) {throw "Incomplete playback exercise $runExit"}
+            if ($env:EXPECTATION -eq 'baseline') {
+              if ($all -notmatch 'página pausada: mostrando true; quadro parado Some') {throw 'Did not reproduce the transparent desktop while the WebView was paused'}
+            } else {
+              if ($all -notmatch 'página pausada: mostrando false; quadro parado Some') {throw 'The selected wallpaper snapshot did not take over'}
+              $segment=$side[($pauseIndex+1)..($side.Count-1)] -join [Environment]::NewLine
+              if ($segment -notmatch '(?s)papel dinâmico: na tela.*?4\. descoberta: Tocando') {throw 'Live wallpaper did not return by the resume checkpoint'}
+            }
+          }
+          $source=(Resolve-Path 'recursos/papeis/constelacao').Path
+          Check-WebWallpaper $source (Join-Path $env:RUNNER_TEMP 'bundled-report')
+          if ($env:EXPECTATION -eq 'fixed') {
+            $src=Join-Path $env:RUNNER_TEMP 'animated.html'
+            Set-Content -LiteralPath $src -Value '<html><body style="background:#f00"><script>setInterval(()=>{document.body.style.background=document.body.style.background=="red"?"blue":"red"},100)</script></body></html>'
+            Check-WebWallpaper $src (Join-Path $env:RUNNER_TEMP 'html-report')
+          }
+          exit 0
