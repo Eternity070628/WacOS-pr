@@ -1,0 +1,32 @@
+name: WacOS Dock independent frame capture on Windows 11
+on:
+  push:
+    branches: ['qa/build72-dock-dxgi-windows11-visible-bf9e3b1']
+permissions:
+  contents: read
+jobs:
+  dock:
+    runs-on: windows-11-arm
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Unpack official Build 72
+        run: .\.github\qa-build72\prepare.ps1
+      - name: Prepare the x64 desktop duplication viewer
+        run: |
+          $path=Join-Path $env:RUNNER_TEMP 'ffmpeg-x64'
+          python -m pip --disable-pip-version-check install --only-binary=:all: --platform win_amd64 --target $path imageio-ffmpeg==0.6.0
+          if ($LASTEXITCODE) {throw 'FFmpeg package unavailable for comparison'}
+          $exe=Get-ChildItem -LiteralPath $path -Recurse -Filter 'ffmpeg*.exe' | Select-Object -First 1
+          if (!$exe) {throw 'FFmpeg executable missing'}
+          "WA_QA_FFMPEG=$($exe.FullName)" >> $env:GITHUB_ENV
+      - name: Capture Edge launch through DXGI
+        run: .\.github\qa-build72\repeat.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Win11-Dock-launch-window-state
+          path: ${{ runner.temp }}/wacos-compat/launch-*/*.png
+          retention-days: 3
