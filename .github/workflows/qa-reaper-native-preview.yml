@@ -1,0 +1,39 @@
+name: WacOS Build 72 REAPER video preview
+on:
+  push:
+    branches: ['qa/build72-reaper-native-preview-acc1fbb']
+permissions:
+  contents: read
+jobs:
+  reaper:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Unpack verified official Build 72
+        run: .\.github\qa-build72\prepare.ps1
+      - name: Run the title-bar DLL tests on 64-bit and 32-bit Windows
+        working-directory: rust-teste
+        run: |
+          cargo test --locked -p wacos-janelas
+          if ($LASTEXITCODE) {throw '64-bit title bar tests failed'}
+          rustup target add i686-pc-windows-msvc
+          if ($LASTEXITCODE) {throw '32-bit Rust target missing'}
+          cargo test --locked -p wacos-janelas --target i686-pc-windows-msvc
+          if ($LASTEXITCODE) {throw '32-bit title bar tests failed'}
+      - name: Replace only the title-bar DLL in the official package
+        working-directory: rust-teste
+        run: |
+          cargo build --locked --profile dll -p wacos-janelas
+          if ($LASTEXITCODE) {throw 'Title-bar DLL build failed'}
+          Copy-Item -LiteralPath 'target/dll/WacOSWindow.dll' -Destination (Join-Path $env:WA_QA_BIN 'WacOSWindow.dll') -Force
+      - name: Reproduce REAPER fullscreen, native preview close and the main editor frame
+        run: .\.github\qa-build72\reaper.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: REAPER-fixed-evidence
+          path: ${{ runner.temp }}/wacos-compat/*.png
+          retention-days: 3
