@@ -2879,7 +2879,9 @@ pub fn paint() {
                 // formas se fundem por mínimo suave como gotas; a atração só existe enquanto elas se mexem
                 use comum::liquido::{Corner, Material, Vidro};
                 let cap = rf(0.0, 0.0, cw, h);
-                let mut v = Vidro::new(cap, Corner::Capsule, Material::REGULAR).darkness(ui::dark() as u32 as f32);
+                // Golden Gate keeps white text over its dark glass in both OS appearances.
+                let dark_glass = liquid::golden() || ui::dark();
+                let mut v = Vidro::new(cap, Corner::Capsule, Material::REGULAR).darkness(dark_glass as u32 as f32);
                 if ca > 0.04 && (st.reveal || goo_animating()) {
                     for i in 0..4 {
                         let c = circle_now(i, cdx);

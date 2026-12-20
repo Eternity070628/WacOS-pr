@@ -2054,10 +2054,26 @@ fn track_color() -> Cor {
         col(0xE8 as f32 / 255.0, 0xE8 as f32 / 255.0, 0xE8 as f32 / 255.0, 1.0)
     }
 }
-/// a parte vazia do trilho no Tahoe e no Golden Gate: 25 % de branco por cima do vidro nos dois modos (macOS 26
-/// escuro: 100 sobre 49; macOS 27 claro: 197 sobre 178). O cinza opaco do Sequoia (0x23 no escuro) sumia no vidro
-fn tahoe_track() -> Cor {
-    col(1.0, 1.0, 1.0, 0.25)
+/// Keep the filled and unfilled parts distinguishable against either material.
+fn tahoe_slider_colors(dark: bool) -> (Cor, Cor) {
+    if dark {
+        (col(1.0, 1.0, 1.0, 0.25), col(1.0, 1.0, 1.0, 1.0))
+    } else {
+        (col(0.04, 0.04, 0.05, 0.23), col(0.12, 0.13, 0.16, 0.96))
+    }
+}
+
+#[test]
+fn liquid_sliders_use_contrasting_fill_in_both_appearances() {
+    let (track, fill) = tahoe_slider_colors(false);
+    let glass = 0.96;
+    let base = glass * (1.0 - track.a) + track.r * track.a;
+    assert!(base - fill.r > 0.55);
+
+    let (track, fill) = tahoe_slider_colors(true);
+    let glass = 0.20;
+    let base = glass * (1.0 - track.a) + track.r * track.a;
+    assert!(fill.r - base > 0.55);
 }
 fn motion() -> anim::Panel {
     if c().foto.is_some() {
@@ -3168,8 +3184,9 @@ fn liq_slider(ki: usize, tr_: RectF, v: f32, cy: f32, id: HitId, k_px: f32, piec
     let fx = tr_.left + v.clamp(0.0, 1.0) * (tr_.right - tr_.left);
     let fill = fx + (px - fx) * vis;
     if let Some(p) = pieces.last_mut() {
-        p.camadas.push(backdrop::Camada::Cheio(tr_, th / 2.0, tahoe_track()));
-        p.camadas.push(backdrop::Camada::Cheio(rf(tr_.left, tr_.top, fill.max(tr_.left + th), tr_.bottom), th / 2.0, col(1.0, 1.0, 1.0, 1.0)));
+        let (track, filled) = tahoe_slider_colors(l.escuro > 0.5);
+        p.camadas.push(backdrop::Camada::Cheio(tr_, th / 2.0, track));
+        p.camadas.push(backdrop::Camada::Cheio(rf(tr_.left, tr_.top, fill.max(tr_.left + th), tr_.bottom), th / 2.0, filled));
         if vis > 0.001 {
             let pr = glass.presence;
             p.camadas.push(backdrop::Camada::Lente(glass.presence(pr * vis)));
@@ -3230,7 +3247,7 @@ fn tahoe_tint() -> Cor {
     if ui::dark() {
         col(0.29, 0.29, 0.30, 0.31)
     } else {
-        col(0.27, 0.27, 0.28, 0.33)
+        col(0.96, 0.96, 0.98, 0.72)
     }
 }
 /// as fontes da Central do Tahoe e do Golden Gate, medidas nas capturas (CONTROL-CENTER.md, "Tipografia"): títulos
@@ -3286,14 +3303,15 @@ unsafe fn paint_tahoe_on(dc: &ID2D1DeviceContext, k: f32, w_: f32, fade: f32, pi
             }
         }
     }
-    LIQ_TOM.with(|t| t.set(1.0));
+    LIQ_TOM.with(|t| t.set(dark as u32 as f32));
     // o texto segue o vidro do último bloco desenhado (liq_piece muda LIQ_TOM)
+    let text_tone = || liquido::lerp(0.04, 1.0, LIQ_TOM.with(|t| t.get()));
     let wt = || {
-        let tom = if liq { liquido::lerp(0.04, 1.0, LIQ_TOM.with(|t| t.get())) } else { 1.0 };
+        let tom = text_tone();
         col(tom, tom, tom, 0.96)
     };
     let wt2 = || {
-        let tom = if liq { liquido::lerp(0.04, 1.0, LIQ_TOM.with(|t| t.get())) } else { 1.0 };
+        let tom = text_tone();
         col(tom, tom, tom, 0.72)
     };
     let tint = tahoe_tint();
@@ -3483,9 +3501,10 @@ unsafe fn paint_tahoe_on(dc: &ID2D1DeviceContext, k: f32, w_: f32, fade: f32, pi
     };
     let draw_track = |tr_: RectF, kx: f32| {
         let rr = (tr_.bottom - tr_.top) / 2.0;
-        br.SetColor(&tahoe_track());
+        let (track, filled) = tahoe_slider_colors(LIQ_TOM.with(|t| t.get()) > 0.5);
+        br.SetColor(&track);
         dc.FillRoundedRectangle(&comum::rr(tr_, rr, rr), &br);
-        br.SetColor(&col(1.0, 1.0, 1.0, 1.0));
+        br.SetColor(&filled);
         dc.FillRoundedRectangle(&comum::rr(rf(tr_.left, tr_.top, kx.max(tr_.left + 2.0 * rr), tr_.bottom), rr, rr), &br);
     };
     // Tela e Som: blocos largos com trilho fino e ícone nas duas pontas
