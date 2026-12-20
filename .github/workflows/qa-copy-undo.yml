@@ -1,0 +1,19 @@
+name: WacOS Windows copy undo regression
+on:
+  push:
+    branches: ['qa/build72-copy-undo-a6da2db']
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: rust-teste
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify overwrite undo, directory merges, and Finder compatibility
+        run: cargo test --locked -p wacos-finder
