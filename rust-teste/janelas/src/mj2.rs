@@ -826,3 +826,41 @@ pub fn filha_no_ponto(dono: HWND, faixa: HWND, p: POINT) -> HWND {
     }
     h
 }
+
+#[cfg(test)]
+#[test]
+fn remote_window_corner_native_fullscreen_round_trip() {
+    unsafe {
+        let h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("STATIC"),
+            w!("WacOS title bar QA"), WS_OVERLAPPEDWINDOW | WS_VISIBLE, 30, 30,
+            560, 360, None, None, None, None).unwrap();
+        let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        assert!(GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut info).as_bool());
+        let m = info.rcMonitor;
+        assert!(!fullscreen(h));
+        canto_leve(h);
+        assert_ne!(GetPropW(h, PROP_CANTO).0 as isize, 3);
+
+        SetWindowLongW(h, GWL_STYLE, (WS_POPUP | WS_VISIBLE).0 as i32);
+        SetWindowPos(h, None, m.left, m.top, m.right - m.left, m.bottom - m.top,
+            SWP_NOACTIVATE | SWP_NOZORDER | SWP_FRAMECHANGED).unwrap();
+        assert!(fullscreen(h));
+        canto_leve(h);
+        assert_eq!(GetPropW(h, PROP_CANTO).0 as isize, 3);
+        let mut pref = 0u32;
+        let mut border = 0u32;
+        let got_pref = DwmGetWindowAttribute(h, DWMWINDOWATTRIBUTE(33), &mut pref as *mut _ as *mut _, 4);
+        let got_border = DwmGetWindowAttribute(h, DWMWINDOWATTRIBUTE(34), &mut border as *mut _ as *mut _, 4);
+        if got_pref.is_ok() { assert_eq!(pref, 1); }
+        if got_border.is_ok() { assert_eq!(border, 0xFFFF_FFFEu32); }
+        println!("DWM queried corner={} border={}", got_pref.is_ok(), got_border.is_ok());
+
+        SetWindowLongW(h, GWL_STYLE, (WS_OVERLAPPEDWINDOW | WS_VISIBLE).0 as i32);
+        SetWindowPos(h, None, m.left + 30, m.top + 30, 560, 360,
+            SWP_NOACTIVATE | SWP_NOZORDER | SWP_FRAMECHANGED).unwrap();
+        assert!(!fullscreen(h));
+        canto_leve(h);
+        assert_ne!(GetPropW(h, PROP_CANTO).0 as isize, 3);
+        DestroyWindow(h).unwrap();
+    }
+}

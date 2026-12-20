@@ -2453,3 +2453,30 @@ mod palco_tests {
         assert!(!classic_strip_hidden(false, false, false, true));
     }
 }
+
+#[cfg(test)]
+#[test]
+fn remote_stage_manager_moves_inactive_windows_and_restores_them() {
+    unsafe {
+        let area = mon_info(principal()).rcWork;
+        let windows: Vec<_> = (0..3).map(|i| {
+            CreateWindowExW(WS_EX_NOACTIVATE, w!("STATIC"), w!("WacOS Stage QA"),
+                WS_OVERLAPPEDWINDOW | WS_VISIBLE, area.left + 24 + 35 * i, area.top + 24 + 35 * i,
+                260, 180, None, None, None, None).unwrap()
+        }).collect();
+        let positions: Vec<_> = windows.iter().copied().map(onde).collect();
+        assert!(estaciona(windows[1]));
+        assert!(estaciona(windows[2]));
+        assert_eq!(onde(windows[0]), positions[0]);
+        assert!(na_tela(&onde(windows[0])));
+        assert!(!na_tela(&onde(windows[1])));
+        assert!(!na_tela(&onde(windows[2])));
+        assert!(desestaciona(windows[1]));
+        assert!(desestaciona(windows[2]));
+        assert_eq!(onde(windows[1]), positions[1]);
+        assert_eq!(onde(windows[2]), positions[2]);
+        println!("Stage Manager real HWND round-trip at {} DPI",
+            comum::windows::Win32::UI::HiDpi::GetDpiForWindow(windows[0]));
+        for h in windows { DestroyWindow(h).unwrap(); }
+    }
+}

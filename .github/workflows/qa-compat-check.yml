@@ -1,0 +1,27 @@
+name: WacOS Build 72 window compatibility smoke
+on:
+  push:
+    branches: ['qa/build72-compat-check-bf9e3b1']
+permissions:
+  contents: read
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - package: wacos-shell
+            filter: remote_stage_manager_moves_inactive_windows_and_restores_them
+          - package: wacos-janelas
+            filter: remote_window_corner_native_fullscreen_round_trip
+    runs-on: windows-2025
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: rust-teste
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Exercise the Build 72 Win32 code
+        run: cargo test --locked -p ${{ matrix.package }} ${{ matrix.filter }} -- --nocapture --test-threads=1
