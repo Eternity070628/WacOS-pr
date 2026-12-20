@@ -1,0 +1,19 @@
+name: WacOS Windows Shell startup token regression
+on:
+  push:
+    branches: ['qa/build72-token-3e52ea3']
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: windows-2025
+    timeout-minutes: 18
+    defaults:
+      run:
+        working-directory: rust-teste
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify SID reading and Shell regression suite
+        run: cargo test --locked -p wacos-shell
