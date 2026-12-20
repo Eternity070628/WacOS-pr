@@ -817,8 +817,8 @@ pub enum UndoOp {
     Rename(String, String),
     /// mover em lote: pares (origem, destino)
     BatchMove(Vec<(String, String)>),
-    /// copiar/duplicar em lote: caminhos criados
-    BatchCopy(Vec<String>),
+    /// copiar/duplicar em lote: itens criados e versões substituídas
+    BatchCopy(crate::fileops::CopyHistory),
 }
 pub fn push_undo(op: UndoOp) {
     s().redo.clear();
@@ -1017,12 +1017,19 @@ pub fn undo() {
                 Err(_) => flash(&tr("Não foi possível desfazer a movimentação")),
             }
         }
-        UndoOp::BatchCopy(created) => {
-            let n = crate::fileops::undo_batch_copy(&created);
-            if n > 0 {
-                reload();
-            } else {
+        UndoOp::BatchCopy(mut history) => {
+            if crate::fileops::is_busy() {
+                s().undo.push(UndoOp::BatchCopy(history));
+                flash(&tr("Aguarde a operação atual terminar"));
+                return;
+            }
+            let changed = crate::fileops::undo_copy(&mut history);
+            if !history.is_empty() {
+                s().undo.push(UndoOp::BatchCopy(history));
                 flash(&tr("Não foi possível desfazer a cópia"));
+            }
+            if changed {
+                reload();
             }
         }
     }

@@ -27,6 +27,11 @@ use crate::conflito::Escolha;
 use crate::tags;
 use crate::vistas::{push_undo, UndoOp};
 
+#[path = "fileops_copy.rs"]
+mod copy_history;
+pub use copy_history::{undo_copy, CopyHistory};
+use copy_history::copy_recorded;
+
 pub const WM_APP_FILEOP: u32 = WM_APP + 34;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -43,6 +48,7 @@ pub struct JobResult {
     pub escolha: Escolha,
     /// `(source_path, created_or_moved_dst_path)`
     pub completed: Vec<(String, String)>,
+    pub copy_history: CopyHistory,
     pub skipped: usize,
     pub failed: usize,
     pub access_denied: Vec<String>,
@@ -294,6 +300,7 @@ pub fn execute_batch(paths: &[String], dest_dir: &str, kind: OpKind, escolha: Es
         dest_dir: dest_dir.to_string(),
         escolha,
         completed: Vec::new(),
+        copy_history: CopyHistory::default(),
         skipped: 0,
         failed: 0,
         access_denied: Vec::new(),
@@ -319,8 +326,9 @@ pub fn execute_batch(paths: &[String], dest_dir: &str, kind: OpKind, escolha: Es
         let dst = resolve_target_path(&src, &dst_parent, kind, escolha);
         snap.current_name = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         on_progress(&snap);
+        let history_before = res.copy_history.len();
         let op_res = match kind {
-            OpKind::Copy | OpKind::Duplicate => copy_entry_recursive(&src, &dst, replace, cancel, &mut |b| {
+            OpKind::Copy | OpKind::Duplicate => copy_recorded(&src, &dst, replace, cancel, &mut res.copy_history, &mut |b| {
                 snap.done_bytes = snap.done_bytes.saturating_add(b);
             }),
             OpKind::Move => move_entry(&src, &dst, replace, cancel, &mut |b| {
@@ -337,7 +345,7 @@ pub fn execute_batch(paths: &[String], dest_dir: &str, kind: OpKind, escolha: Es
                 res.cancelled = true;
                 break;
             }
-            Err(e) if is_access_denied(&e) => {
+            Err(e) if is_access_denied(&e) && res.copy_history.len() == history_before => {
                 res.access_denied.push(raw.clone());
             }
             Err(_) => {
@@ -441,17 +449,13 @@ pub unsafe fn on_fileop_msg(dono: HWND, w: WPARAM, l: LPARAM) {
         return;
     }
     let res = *Box::from_raw(l.0 as *mut JobResult);
-    if !res.completed.is_empty() {
-        match res.kind {
-            OpKind::Move => push_undo(UndoOp::BatchMove(res.completed.clone())),
-            OpKind::Copy | OpKind::Duplicate => {
-                let dsts: Vec<String> = res.completed.iter().map(|(_, d)| d.clone()).collect();
-                if res.kind == OpKind::Duplicate && dsts.len() == 1 {
-                    crate::estado::s().select_after_reload = file_name(&dsts[0]);
-                }
-                push_undo(UndoOp::BatchCopy(dsts));
-            }
+    if res.kind == OpKind::Move && !res.completed.is_empty() {
+        push_undo(UndoOp::BatchMove(res.completed.clone()));
+    } else if !res.copy_history.is_empty() {
+        if res.kind == OpKind::Duplicate && res.completed.len() == 1 {
+            crate::estado::s().select_after_reload = file_name(&res.completed[0].1);
         }
+        push_undo(UndoOp::BatchCopy(res.copy_history));
     }
     if !res.access_denied.is_empty() {
         crate::conflito::executa_shell(dono, &res.access_denied, &res.dest_dir, res.kind == OpKind::Move, res.escolha);
