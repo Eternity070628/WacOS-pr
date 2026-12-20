@@ -612,7 +612,7 @@ fn paint(l: &mut Level) {
     let quadro = if l.liq {
         let dt = l.rel.dt();
         let cheio = rf(0.0, 0.0, l.w, l.view);
-        let q = l.surgir.passo(true, l.origem, cheio, 22.0, dt);
+        let q = l.surgir.passo(true, l.origem, cheio, menu_r(), dt);
         if !q.movendo {
             l.morf = false;
             l.rel.parar();
@@ -1663,7 +1663,7 @@ unsafe extern "system" fn mv_tick(_: HWND, _: u32, _: usize, _: u32) {
 fn mv_liq_quadro(v: &mut MenuVidro) -> bool {
     let dt = v.rel.dt();
     let (fw, fh) = (v.w as f32 / v.k, v.h as f32 / v.k);
-    let q = v.surgir.passo(true, v.origem, rf(0.0, 0.0, fw, fh), 22.0, dt);
+    let q = v.surgir.passo(true, v.origem, rf(0.0, 0.0, fw, fh), v.radius as f32 / v.k, dt);
     let g = comum::liquido::Vidro::new(q.shape, comum::liquido::Corner::Radius(q.raio), comum::liquido::material_popup(q.t)).presence(q.presence).darkness(v.dark as u32 as f32);
     let pcs = [backdrop::Piece { r: rf(0.0, 0.0, v.w as f32, v.h as f32), radius: v.radius as f32, camadas: vec![backdrop::Camada::Vidro(g, 0)], ..Default::default() }];
     backdrop::set_menu(v.back, v.w as f32, v.h as f32, &pcs, clear_menu_tint(v.dark, 0.5), 4.0);

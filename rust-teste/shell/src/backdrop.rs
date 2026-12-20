@@ -1330,6 +1330,21 @@ pub fn soft_blur(sigma: f32) -> Option<CompositionBrush> {
 
 #[cfg(test)]
 mod backdrop_cache_tests {
+    #[test]
+    fn menu_fallback_uses_the_same_bounds_and_dpi_radius_as_the_glass() {
+        use super::*;
+        use comum::liquido::{Corner, Material, Vidro};
+        let glass = Vidro::new(rf(24.0, 20.0, 180.0, 140.0), Corner::Radius(11.0), Material::REGULAR);
+        let piece = Piece {
+            r: rf(0.0, 0.0, 420.0, 400.0),
+            radius: 3.0,
+            camadas: vec![Camada::Vidro(glass, 0)],
+            ..Default::default()
+        };
+        let fallback = no_lugar_do_vidro(&piece, 1.5);
+        assert_eq!(fallback.r, rf(36.0, 30.0, 270.0, 210.0));
+        assert_eq!(fallback.radius, 16.5);
+    }
     use super::*;
 
     #[test]
