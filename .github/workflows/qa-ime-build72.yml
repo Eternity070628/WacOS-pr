@@ -1,0 +1,106 @@
+name: Build 72 Microsoft Pinyin reproduction
+on:
+  push:
+    branches: [qa/build72-pinyin-client]
+permissions:
+  contents: read
+jobs:
+  pinyin:
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    steps:
+      - name: Provision Microsoft Pinyin on the disposable runner
+        run: |
+          Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version
+          $capability='Language.Basic~~~zh-CN~0.0.1.0'
+          $state=(Get-WindowsCapability -Online -Name $capability).State
+          Write-Host "Basic Chinese before installation $state"
+          if ($state -ne 'Installed') {
+            Write-Host 'Trying native Chinese input without adding optional components on this image'
+          }
+          $tip='0804:{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}{FA550B04-5AD7-411F-A5AC-CA038EC515D7}'
+          $langs=New-WinUserLanguageList 'zh-CN'
+          $langs[0].InputMethodTips.Clear()
+          $langs[0].InputMethodTips.Add($tip)
+          Set-WinUserLanguageList -LanguageList $langs -Force
+          Set-WinDefaultInputMethodOverride -InputTip $tip
+          Start-Process "$env:WINDIR\System32\ctfmon.exe" -WindowStyle Hidden
+          Get-WinUserLanguageList | Format-List LanguageTag,InputMethodTips
+          Get-ChildItem "$env:WINDIR\System32\IME" -Filter '*Pinyin*'
+      - name: Download official Build 72 without installing it
+        run: |
+          $zip=Join-Path $env:RUNNER_TEMP 'WacOS-build-72.zip'
+          curl.exe --fail --location --silent --show-error --output $zip 'https://github.com/renzyxreal/WacOS/releases/download/build-72/WacOS-build-72.zip'
+          if ($LASTEXITCODE -ne 0) {throw 'Build 72 download failed'}
+          if ((Get-FileHash -LiteralPath $zip).Hash -ne '3fef4d5538a50e6f7b7d46170506a14821a928cece3e89d47a845ae6d423cafb') {throw 'Digest mismatch'}
+          Expand-Archive -LiteralPath $zip -DestinationPath "$env:RUNNER_TEMP\build72"
+      - name: Compare Microsoft Pinyin conversion with Shell off and on
+        shell: powershell
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -ReferencedAssemblies System.Windows.Forms,System.Drawing -TypeDefinition @'
+          using System;
+          using System.Drawing;
+          using System.Runtime.InteropServices;
+          using System.Windows.Forms;
+          public class ImeProbe : Form {
+            [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
+            [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+            [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, int flags, UIntPtr data);
+            [DllImport("imm32.dll")] static extern IntPtr ImmGetContext(IntPtr h);
+            [DllImport("imm32.dll")] static extern bool ImmReleaseContext(IntPtr h, IntPtr ctx);
+            [DllImport("imm32.dll")] static extern bool ImmSetOpenStatus(IntPtr ctx, bool open);
+            [DllImport("imm32.dll")] static extern bool ImmSetConversionStatus(IntPtr ctx, uint mode, uint sentence);
+            TextBox edit = new TextBox { ImeMode = ImeMode.On, Width = 430 };
+            Timer timer = new Timer { Interval = 180 };
+            string phrase = "nihao";
+            int tick = 0;
+            public static string Go() {
+              string result;
+              using (var f = new ImeProbe()) { Application.Run(f); result = f.edit.Text; }
+              return result;
+            }
+            ImeProbe() {
+              Text = "Microsoft Pinyin check";
+              Size = new Size(460,200);
+              Controls.Add(edit);
+              Shown += (s,e) => {
+                SetForegroundWindow(Handle);
+                edit.Focus();
+                foreach (InputLanguage l in InputLanguage.InstalledInputLanguages) {
+                  Console.WriteLine("Layout {0} {1:X}",l.Culture.Name,l.Handle.ToInt64());
+                  if (l.Culture.Name == "zh-CN") InputLanguage.CurrentInputLanguage = l;
+                }
+                timer.Start();
+              };
+              timer.Tick += (s,e) => {
+                if (++tick == 2) {
+                  Console.WriteLine("Foreground {0}, TextBox focused {1}, layout {2}",GetForegroundWindow()==Handle,edit.Focused,InputLanguage.CurrentInputLanguage.Culture.Name);
+                  var c=ImmGetContext(edit.Handle);
+                  if(c!=IntPtr.Zero) {
+                    Console.WriteLine("Open status accepted {0}; conversion status accepted {1}",ImmSetOpenStatus(c,true),ImmSetConversionStatus(c,1,0));
+                    ImmReleaseContext(edit.Handle,c);
+                  }
+                }
+                if (tick >= 4 && tick < 9) Key((byte)Char.ToUpperInvariant(phrase[tick-4]));
+                if (tick==14) Key(32);
+                if (tick==22) { timer.Stop(); Hide(); Application.ExitThread(); }
+              };
+            }
+            static void Key(byte k) { keybd_event(k,0,0,UIntPtr.Zero); keybd_event(k,0,2,UIntPtr.Zero); }
+          }
+          '@
+          $control=[ImeProbe]::Go()
+          Write-Host "Conversion without WacOS: $control"
+          if ($control -notmatch '[\u4E00-\u9FFF]') {throw 'Native Pinyin could not convert in this runner, so the baseline is unavailable'}
+          $exe="$env:RUNNER_TEMP\build72\bin\WacOSShell.exe"
+          $p=Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -WindowStyle Hidden -PassThru
+          try {
+            Start-Sleep -Seconds 5
+            if ($p.HasExited) {throw 'Build 72 Shell did not stay running'}
+            $result=[ImeProbe]::Go()
+            Write-Host "Conversion with WacOS: $result"
+            if ($result -notmatch '[\u4E00-\u9FFF]') {throw 'Reproduced Pinyin conversion failure with Build 72'}
+          } finally {
+            Start-Process -FilePath $exe -ArgumentList '--sair' -WorkingDirectory (Split-Path $exe) -WindowStyle Hidden
+          }
