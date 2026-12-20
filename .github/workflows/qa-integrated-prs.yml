@@ -1,0 +1,28 @@
+name: WacOS Build 72 combined patch check
+on:
+  push:
+    branches: ['qa/build72-integrated-prs-bf9e3b1']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Apply the tested PR commits together
+        run: |
+          git config user.name WacOS-QA
+          git config user.email qa@example.invalid
+          $commits = @('8b58b32d6e003147096f79c5e60d3ddf0f6f27a3','3e52ea3c3cbea2007b7e9f173759b53035e60bde','80a6fa06a72093c7fcc095c6fdae22d06caee532','a6da2db749734fa8afeb5317bdcb8b5a77c49c22','1ac93ff90e29c207b3ff631f709071b759155579','fd8547517424ff2de646bf5d7f27ed6eb8243dac','423cdc2a69da4e6093d7c9140be76d1c9c0562e0','a600e77294c3293e2444dfcafbc9e25481d48bd7','af6bfcaf949dab85ee0d335d08bdd717273635be','1b9f4dd95099c98c23f81a8b7059b5a3ea293e30','4ce753161af733cf27682f918b2491d1c9ce7e71','dd756cdf97c5c44d66eabea571e051eb4d5b5fa3')
+          git fetch --no-tags origin @commits
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot fetch PR commits' }
+          foreach ($sha in $commits) {
+            git cherry-pick $sha
+            if ($LASTEXITCODE -ne 0) { throw "PR commits conflict at $sha" }
+          }
+      - name: Run combined Windows regression suites
+        working-directory: rust-teste
+        run: cargo test --locked -p wacos-comum -p wacos-shell -p wacos-ajustes -p wacos-dialogo -p wacos-finder
