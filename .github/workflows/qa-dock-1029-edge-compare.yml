@@ -1,0 +1,47 @@
+name: Compare the 1029 Dock fix against Edge launch
+on:
+  push:
+    branches: ['qa/build72-dock-1029-edge-compare-a600e77']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: windows-2025
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [baseline, existing-pr]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Unpack official Build 72
+        run: .\.github\qa-build72\prepare.ps1
+      - name: Build comparable Shell binaries
+        working-directory: rust-teste
+        env:
+          RETEST_VARIANT: ${{ matrix.scenario }}
+        run: |
+          if ($env:RETEST_VARIANT -eq 'baseline') {
+            git fetch --no-tags origin 'bf9e3b12e85632d5fb12f8130043b3a3b2fa8a65'
+            if ($LASTEXITCODE) {throw 'Cannot get baseline'}
+            git restore --source 'bf9e3b12e85632d5fb12f8130043b3a3b2fa8a65' -- shell/src/dock.rs
+            if ($LASTEXITCODE) {throw 'Cannot restore baseline Dock source'}
+          }
+          $path='shell/src/bloqueio_midia.rs'
+          $raw=Get-Content -LiteralPath $path -Raw
+          $old='let user = &*(buf.as_ptr() as *const TOKEN_USER);'
+          if (!$raw.Contains($old)) {throw 'Expected Build 72 debug-only unaligned read'}
+          Set-Content -LiteralPath $path -NoNewline -Value $raw.Replace($old,'let user = (buf.as_ptr() as *const TOKEN_USER).read_unaligned();')
+          cargo build --locked -p wacos-shell
+          if ($LASTEXITCODE) {throw 'Shell compilation failed'}
+          Copy-Item -LiteralPath 'target/debug/WacOSShell.exe' -Destination $env:WA_QA_SHELL -Force
+      - name: Record real Edge launch from the Dock
+        run: .\.github\qa-build72\edge.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Edge-Dock-${{ matrix.scenario }}
+          path: ${{ runner.temp }}/wacos-compat/*.png
+          retention-days: 3
