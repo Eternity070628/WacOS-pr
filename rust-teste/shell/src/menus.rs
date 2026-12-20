@@ -212,6 +212,11 @@ fn clear_menu_tint(dark: bool, lum: f32) -> Cor {
         col(0.98, 0.98, 0.99, 0.30 + 0.30 * oposto)
     }
 }
+/// O fosco do Windows pode ficar quase preto quando a captura de fundo não está disponível.
+fn menu_tint_floor(dark: bool) -> f32 {
+    if dark { 0.0 } else { 0.56 }
+}
+
 fn golden_menus() -> bool {
     backdrop::liquid() && backdrop::current().golden
 }
@@ -1262,7 +1267,7 @@ fn open_level(native: HWND, menu: HMENU, nr: RECT) {
         } else {
             let _ = DwmSetWindowAttribute(l.back, DWMWINDOWATTRIBUTE(33), &corner as *const _ as *const _, 4);
             // bem fosco e com tinta firme: o texto não pode disputar com o que está atrás
-            let pcs = [backdrop::Piece { r: rf(0.0, 0.0, wpx as f32, hpx as f32), radius: menu_r() * l.scale, ..Default::default() }];
+            let pcs = [backdrop::Piece { r: rf(0.0, 0.0, wpx as f32, hpx as f32), radius: menu_r() * l.scale, piso: menu_tint_floor(dark), ..Default::default() }];
             if menu_glass_on() {
                 // a cor segue o tema (o texto segue o tema); o que esta atras so fecha o vidro: claro sobre escuro sai estourado (Discord: "bloom")
                 let lum = lum_atras(&RECT { left: x, top: y, right: x + wpx, bottom: y + hpx });
@@ -1665,7 +1670,7 @@ fn mv_liq_quadro(v: &mut MenuVidro) -> bool {
     let (fw, fh) = (v.w as f32 / v.k, v.h as f32 / v.k);
     let q = v.surgir.passo(true, v.origem, rf(0.0, 0.0, fw, fh), 22.0, dt);
     let g = comum::liquido::Vidro::new(q.shape, comum::liquido::Corner::Radius(q.raio), comum::liquido::material_popup(q.t)).presence(q.presence).darkness(v.dark as u32 as f32);
-    let pcs = [backdrop::Piece { r: rf(0.0, 0.0, v.w as f32, v.h as f32), radius: v.radius as f32, camadas: vec![backdrop::Camada::Vidro(g, 0)], ..Default::default() }];
+    let pcs = [backdrop::Piece { r: rf(0.0, 0.0, v.w as f32, v.h as f32), radius: v.radius as f32, piso: menu_tint_floor(v.dark), camadas: vec![backdrop::Camada::Vidro(g, 0)], ..Default::default() }];
     backdrop::set_menu(v.back, v.w as f32, v.h as f32, &pcs, clear_menu_tint(v.dark, 0.5), 4.0);
     if !q.movendo {
         v.rel.parar();
@@ -1767,7 +1772,7 @@ pub fn vidro_msg(m: u32, w_: WPARAM, l: LPARAM) -> Option<LRESULT> {
                 st.mv_liq_timer = SetTimer(None, 0, 16, Some(mv_liq_tick));
             }
         } else {
-            backdrop::set_menu(v.back, v.w as f32, v.h as f32, &[backdrop::Piece { r: rf(0.0, 0.0, v.w as f32, v.h as f32), radius: v.radius as f32, ..Default::default() }], clear_menu_tint(v.dark, lum), 4.0);
+            backdrop::set_menu(v.back, v.w as f32, v.h as f32, &[backdrop::Piece { r: rf(0.0, 0.0, v.w as f32, v.h as f32), radius: v.radius as f32, piso: menu_tint_floor(v.dark), ..Default::default() }], clear_menu_tint(v.dark, lum), 4.0);
         }
         let _ = SetWindowPos(v.back, menu, r.left, r.top, v.w, v.h, SWP_NOACTIVATE | SWP_SHOWWINDOW); // logo atrás do menu
         st.mv.insert(k, v);
