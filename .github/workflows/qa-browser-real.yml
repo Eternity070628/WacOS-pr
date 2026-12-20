@@ -1,0 +1,24 @@
+name: WacOS Build 72 browser keyboard and rendering
+on:
+  push:
+    branches: ['qa/build72-browser-real-bf9e3b1']
+permissions:
+  contents: read
+jobs:
+  browsers:
+    runs-on: windows-2025
+    timeout-minutes: 17
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Unpack verified official Build 72
+        run: .\.github\qa-build72\prepare.ps1
+      - name: Reproduce Brave Alt+Tab, browser fullscreen and Edge attention
+        run: .\.github\qa-build72\browser.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Browser-evidence
+          path: ${{ runner.temp }}/wacos-compat/*.png
+          retention-days: 3
