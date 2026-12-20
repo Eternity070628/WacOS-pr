@@ -1,0 +1,50 @@
+name: WacOS Build 72 timed file type smoke
+on:
+  push:
+    branches: ['qa/build72-compat-save-timed-bf9e3b1']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: rust-teste
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build dialog regression executable
+        run: |
+          $json = cargo test --locked -p wacos-dialogo --no-run --message-format=json
+          if ($LASTEXITCODE -ne 0) { throw 'Could not build test' }
+          $executable = $json | ConvertFrom-Json | Where-Object { $_.reason -eq 'compiler-artifact' -and $_.profile.test -and $_.executable } | Select-Object -First 1 -ExpandProperty executable
+          if (!$executable -or !(Test-Path -LiteralPath $executable)) { throw 'No test executable' }
+          "DIALOG_TEST_EXE=$executable" >> $env:GITHUB_ENV
+      - name: Run with a fixture beside the exact test executable
+        run: |
+          $folder = Split-Path -Parent $env:DIALOG_TEST_EXE
+          $fixture = Join-Path $env:RUNNER_TEMP 'finder-qa.rs'
+          @'
+          fn main() {
+              let args: Vec<_> = std::env::args_os().collect();
+              let result = args.windows(2).find(|v| v[0] == "--resultado").unwrap();
+              let path = std::env::temp_dir().join("qa-document.pdf");
+              let start = args.windows(2).find(|v| v[0] == "--tipo").unwrap();
+              assert_eq!(start[1], "0");
+              std::fs::write(&result[1], format!("{}\ntipo=1\n", path.display())).unwrap();
+          }
+          '@ | Set-Content -LiteralPath $fixture -Encoding utf8
+          rustc $fixture -o (Join-Path $folder 'WacOSFinder.exe')
+          if ($LASTEXITCODE -ne 0) { throw 'Fixture compile failed' }
+          $out = Join-Path $env:RUNNER_TEMP 'dialog-stdout.txt'
+          $err = Join-Path $env:RUNNER_TEMP 'dialog-stderr.txt'
+          $proc = Start-Process -WindowStyle Hidden -FilePath $env:DIALOG_TEST_EXE -ArgumentList 'remote_save_dialog_delivers_second_filter_to_com_client','--nocapture','--test-threads=1' -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
+          $finished = $proc.WaitForExit(30000)
+          if (!$finished) { $proc.Kill(); $proc.WaitForExit() }
+          Get-Content -LiteralPath $out,$err
+          $log = Join-Path $folder 'dialogo.log'
+          if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log }
+          if (!$finished) { throw 'Save dialog test did not return in 30 seconds' }
+          if ($proc.ExitCode -ne 0) { throw "Dialog process exited with $($proc.ExitCode)" }

@@ -275,6 +275,7 @@ impl IModalWindow_Impl for $t {
                     return Err(HRESULT::from_win32(ERROR_CANCELLED.0).into());
                 }
                 let _vez = Vez;
+                #[cfg(test)] eprintln!("qa: entered wrapper picker");
                 let t0 = std::time::Instant::now();
                 let mut st = self.st.borrow_mut();
                 st.chosen = false;
@@ -1026,5 +1027,44 @@ mod testes {
     fn um_nome_ou_varios_entre_aspas() {
         assert_eq!(nomes_do_campo(&[r"C:\a\x.png".into()]), "x.png");
         assert_eq!(nomes_do_campo(&[r"C:\a\x.png".into(), r"C:\a\y z.jpg".into()]), r#""x.png" "y z.jpg""#);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn remote_save_dialog_delivers_second_filter_to_com_client() {
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
+        eprintln!("qa: COM is initialized");
+        let native: IFileDialog = real_factory(&CLSID_SAVE).unwrap().CreateInstance(None).unwrap();
+        let wrapped: IFileSaveDialog = WrapSave {
+            save: true, inner_save: native.cast().ok(), inner_open: None, inner: native,
+            st: RefCell::new(Estado { type_index: 1, ..Default::default() }),
+        }.into();
+        let dialog: IFileDialog = wrapped.cast().unwrap();
+        drop(wrapped);
+        let filters = [
+            COMDLG_FILTERSPEC { pszName: w!("Word document"), pszSpec: w!("*.docx") },
+            COMDLG_FILTERSPEC { pszName: w!("PDF document"), pszSpec: w!("*.pdf") },
+        ];
+        dialog.SetFileTypes(&filters).unwrap();
+        dialog.SetFileTypeIndex(1).unwrap();
+        dialog.SetDefaultExtension(w!("docx")).unwrap();
+        let fixture = std::path::PathBuf::from(self_dir()).join("WacOSFinder.exe");
+        assert!(fixture.is_file(), "Finder QA fixture must be next to the test executable: {fixture:?}");
+        assert!(GetKeyState(VK_SHIFT.0 as i32) >= 0, "Shift causes native modal fallback");
+        eprintln!("qa: invoking wrapper Show");
+        dialog.Show(HWND::default()).unwrap();
+        eprintln!("qa: wrapper Show returned");
+        assert_eq!(dialog.GetFileTypeIndex().unwrap(), 2);
+        let item = dialog.GetResult().unwrap();
+        let p = item.GetDisplayName(SIGDN_FILESYSPATH).unwrap();
+        let actual = p.to_string().unwrap();
+        CoTaskMemFree(Some(p.0 as *const _));
+        assert!(actual.ends_with("qa-document.pdf"), "{actual}");
+        println!("Save dialog returns PDF filter and file name to COM requester");
+        drop(item);
+        drop(dialog);
+        CoUninitialize();
     }
 }
