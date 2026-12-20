@@ -1,0 +1,124 @@
+name: Build 72 UI Automation candidate and menu routing
+on:
+  push:
+    branches: [qa/build72-ime-uia-ready-ce7531c]
+permissions:
+  contents: read
+jobs:
+  candidate:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [baseline, fixed]
+    runs-on: windows-2025
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - name: Compile Shell for the selected revision
+        working-directory: rust-teste
+        env:
+          WACOS_QA_EXPECT: ${{ matrix.mode }}
+        run: |
+          if ($env:WACOS_QA_EXPECT -eq 'baseline'){
+            git restore '--source=HEAD^^' --worktree -- shell/src/menus_uia.rs
+            if ($LASTEXITCODE) {throw 'Baseline source unavailable'}
+          }
+          if ($env:WACOS_QA_EXPECT -eq 'fixed') {
+            cargo test --locked -p wacos-shell menus_uia::testes -- --nocapture
+            if ($LASTEXITCODE -ne 0) {throw 'IME regression tests failed'}
+            cargo test --locked -p wacos-shell
+            if ($LASTEXITCODE -ne 0) {throw 'Shell suite failed'}
+          }
+          # The unrelated TOKEN_USER read in this revision panics in a debug build
+          # if the runner puts the stack byte buffer on an unaligned address.
+          $path="shell/src/bloqueio_midia.rs"
+          $raw=Get-Content -LiteralPath $path -Raw
+          $old='let user = &*(buf.as_ptr() as *const TOKEN_USER);'
+          if (!$raw.Contains($old)) {throw 'Unexpected startup source'}
+          Set-Content -LiteralPath $path -NoNewline -Value $raw.Replace($old,'let user = (buf.as_ptr() as *const TOKEN_USER).read_unaligned();')
+          cargo build --locked -p wacos-shell
+      - name: Check focus and placement for menu-open events
+        shell: powershell
+        working-directory: rust-teste
+        env:
+          WACOS_QA_EXPECT: ${{ matrix.mode }}
+        run: |
+          $env:WACOS_QA_EXE=(Resolve-Path 'target/debug/WacOSShell.exe').Path
+          Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase,UIAutomationTypes,UIAutomationProvider
+          Add-Type -ReferencedAssemblies PresentationFramework,PresentationCore,WindowsBase,UIAutomationTypes,UIAutomationProvider,System.Xaml -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          using System.Windows;
+          using System.Windows.Automation.Peers;
+          using System.Windows.Controls;
+          using System.Windows.Interop;
+          using System.Windows.Threading;
+
+          class ProbeMenu : Menu {
+              readonly string name;
+              public ProbeMenu(string name) { this.name = name; }
+              protected override AutomationPeer OnCreateAutomationPeer() { return new ProbePeer(this, name); }
+          }
+          class ProbePeer : MenuAutomationPeer {
+              readonly string name;
+              public ProbePeer(Menu owner, string name) : base(owner) { this.name = name; }
+              protected override string GetClassNameCore() { return name == "IME_Candidate_Window" ? "Popup" : name; }
+              protected override string GetAutomationIdCore() { return name == "IME_Candidate_Window" ? name : base.GetAutomationIdCore(); }
+          }
+          public static class ImeMenuProbe {
+              [StructLayout(LayoutKind.Sequential)] struct Rect { public int Left, Top, Right, Bottom; }
+              [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Rect r);
+              [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+              [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, int flags, UIntPtr data);
+              public static bool Moved(string automationClass) {
+                  var menu = new ProbeMenu(automationClass);
+                  menu.Items.Add(new MenuItem { Header = "First candidate" });
+                  var window = new Window { Title = "WacOS UIA regression fixture", Width = 320, Height = 120,
+                      WindowStartupLocation = WindowStartupLocation.CenterScreen, Content = menu };
+                  window.Show();
+                  window.Activate();
+                  var hwnd = new WindowInteropHelper(window).Handle;
+                  var peer = UIElementAutomationPeer.CreatePeerForElement(menu);
+                  var frame = new DispatcherFrame();
+                  var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(25) };
+                  int ticks = 0;
+                  bool moved = false;
+                  timer.Tick += (o, e) => {
+                      ++ticks;
+                      if (ticks == 6) {
+                          Console.WriteLine("Class {0}, menu opened listener {1}", peer.GetClassName(),AutomationPeer.ListenerExists(AutomationEvents.MenuOpened));
+                          peer.RaiseAutomationEvent(AutomationEvents.MenuOpened);
+                      }
+                      Rect r;
+                      if (GetWindowRect(hwnd,out r) && (r.Left < -10000 || r.Top < -10000)) moved = true;
+                      if (ticks == 85 && GetForegroundWindow()!=hwnd) {
+                          keybd_event(27,0,0,UIntPtr.Zero);
+                          keybd_event(27,0,2,UIntPtr.Zero);
+                      }
+                      if (ticks == 120) { timer.Stop(); frame.Continue=false; }
+                  };
+                  timer.Start();
+                  Dispatcher.PushFrame(frame);
+                  window.Close();
+                  return moved;
+              }
+          }
+          '@
+          $mode=$env:WACOS_QA_EXPECT
+          $exe=$env:WACOS_QA_EXE
+          $dir=Split-Path $exe
+          $p = Start-Process -FilePath $exe -WorkingDirectory $dir -WindowStyle Hidden -PassThru
+          try {
+            Start-Sleep -Seconds 5
+            if ($p.HasExited) {throw 'Shell exited before test'}
+            $ordinary=[ImeMenuProbe]::Moved('MenuFlyout')
+            $candidate=[ImeMenuProbe]::Moved('IME_Candidate_Window')
+            Write-Host "Ordinary menu moved $ordinary; IME candidate moved $candidate"
+            if (!$ordinary -or ($candidate -ne ($mode -eq 'baseline'))) {throw 'Unexpected UI Automation event handling'}
+          } finally {
+            Start-Process -FilePath $exe -ArgumentList '--sair' -WorkingDirectory $dir -WindowStyle Hidden -Wait
+            Get-Content -LiteralPath "$dir\shell.log" -Tail 15 -ErrorAction SilentlyContinue
+          }
