@@ -1,0 +1,18 @@
+name: WacOS lock screen documentation verification
+on:
+  push:
+    branches: ['qa/build72-lock-screen-docs-423cdc2']
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify preview instructions against the current Settings implementation
+        run: |
+          if (!(Select-String -LiteralPath rust-teste/apps/ajustes/src/w_mac.rs -SimpleMatch 'Some("--previa-bloqueio")' -Quiet)) {throw 'Preview entry point changed'}
+          if (!(Select-String -LiteralPath rust-teste/apps/ajustes/src/w_mac.rs -SimpleMatch 'Esc para fechar' -Quiet)) {throw 'Preview dismissal changed'}
+          if (!(Select-String -LiteralPath README.md -SimpleMatch 'AuthUX is a separate experimental component' -Quiet)) {throw 'Compatibility note missing'}
