@@ -1,0 +1,16 @@
+name: WacOS Build 72 remote desktop inventory
+on:
+  push:
+    branches: ['qa/build72-app-environment-bf9e3b1']
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify the official Build 72 and inspect the guest
+        run: .\.github\qa-build72\prepare.ps1 -InspectOnly
