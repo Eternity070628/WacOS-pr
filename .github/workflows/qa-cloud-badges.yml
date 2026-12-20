@@ -1,0 +1,19 @@
+name: WacOS Finder cloud badge regression
+on:
+  push:
+    branches: ['qa/build72-cloud-badges-fd85475']
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: windows-2025
+    timeout-minutes: 18
+    defaults:
+      run:
+        working-directory: rust-teste
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Finder cloud status and full regression suite
+        run: cargo test --locked -p wacos-finder
