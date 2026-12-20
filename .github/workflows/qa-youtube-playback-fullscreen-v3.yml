@@ -1,0 +1,25 @@
+name: WacOS Build 72 YouTube player retry
+on:
+  push:
+    branches: ['qa/build72-youtube-playback-fullscreen-v3-bf9e3b1']
+permissions:
+  contents: read
+jobs:
+  edge:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Unpack official Build 72
+        run: .\.github\qa-build72\prepare.ps1
+      - name: Compare actual Youtube playback and H.264 fixture
+        shell: powershell
+        run: .\.github\qa-build72\edge.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: YouTube-retry
+          path: ${{ runner.temp }}/wacos-compat/*fullscreen.png
+          retention-days: 4
