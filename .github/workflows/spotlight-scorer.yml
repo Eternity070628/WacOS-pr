@@ -1,0 +1,46 @@
+name: Build 73 - spotlight-scorer
+on:
+  push:
+    branches: ['qa/b73-spotlight-scorer-7a1391f-v1']
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      WACOS_EDICAO_UNICA: '1'
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Compare old and new on identical inputs
+        working-directory: rust-teste/shell/src
+        run: |
+          if ((git rev-parse HEAD^) -ne '7a1391fc3f1595919cd8d4106dfdb291c31d4d6b') { throw "unexpected candidate" }
+          if ((git rev-parse HEAD~2) -ne '908e880b052161cf062b1acd18340af5d5a36f7c') { throw "unexpected baseline" }
+          git diff --check HEAD~2 HEAD^
+          if ($LASTEXITCODE) { throw 'whitespace' }
+          $old = (git show HEAD~2:rust-teste/shell/src/spotlight_smart.rs) -join "`n"
+          $new = Get-Content spotlight_smart.rs -Raw
+          function Get-ScoringCode([string] $source) {
+              $source.Substring($source.IndexOf('pub fn fold('),$source.IndexOf('// ---- formatting helpers')-$source.IndexOf('pub fn fold('))
+          }
+          "mod old { $(Get-ScoringCode $old) }" | Set-Content bench.rs
+          "mod new { $(Get-ScoringCode $new) }" | Add-Content bench.rs
+          Get-Content bench-input.txt -Raw | Add-Content bench.rs
+          rustc --edition=2021 -O -Awarnings bench.rs -o "$env:RUNNER_TEMP/bench.exe"
+          if ($LASTEXITCODE) { throw 'bench compilation' }
+          & "$env:RUNNER_TEMP/bench.exe"
+          if ($LASTEXITCODE) { throw 'parity' }
+      - name: Shell tests
+        working-directory: rust-teste
+        run: |
+          cargo test --locked -p wacos-shell
+          if ($LASTEXITCODE) { throw 'tests' }
+      - name: Release build
+        working-directory: rust-teste
+        run: cargo build --locked --release -p wacos-shell
