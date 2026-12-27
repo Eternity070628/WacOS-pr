@@ -3747,6 +3747,9 @@ fn main() {
 #[cfg(test)]
 mod testes {
     use super::*;
+    // Os testes que simulam teclas reinicializam e usam o mesmo App global.
+    static APP_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     fn calc(teclas: &str) -> f64 {
         *A.get() = None;
         let _ = std::panic::catch_unwind(|| ());
@@ -3833,6 +3836,7 @@ mod testes {
     }
     #[test]
     fn operator_after_unary_minus_replaces_the_pending_operator() {
+        let _guard = APP_TEST.lock().unwrap_or_else(|e| e.into_inner());
         assert_eq!(calc("5*-+2="), 7.0);
         assert_eq!(calc("5+-*2="), 10.0);
         assert_eq!(calc("8/-/2="), 4.0);
@@ -3850,6 +3854,7 @@ mod testes {
     }
     #[test]
     fn contas() {
+        let _guard = APP_TEST.lock().unwrap_or_else(|e| e.into_inner());
         assert_eq!(calc("2+3×4="), 14.0);
         assert_eq!(calc("(2+3)×4="), 20.0);
         assert_eq!(calc("50+10%="), 55.0);
