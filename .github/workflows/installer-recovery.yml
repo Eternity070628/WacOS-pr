@@ -1,0 +1,25 @@
+name: Installer failure and recovery
+on:
+  push:
+    branches: ['qa/update-recovery-95e0c91-v84']
+permissions:
+  contents: read
+jobs:
+  fault-matrix:
+    runs-on: windows-2025
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Check commit and prepare original installer
+        run: |
+          if ((git rev-parse HEAD^) -ne '95e0c911249b4377aabe1f8572f55d5986d1d7db') { throw 'candidate' }
+          if ((git rev-parse HEAD~2) -ne 'a3b23a4c0bf41bf5ab3d21323777216c496dc336') { throw 'baseline' }
+          git -c core.whitespace=cr-at-eol diff --check HEAD~2 HEAD^
+          if ($LASTEXITCODE) { throw 'whitespace' }
+          git show HEAD~2:instalador/instalar.ps1 > baseline.ps1
+      - name: Verify Windows PowerShell update lifecycle
+        shell: powershell
+        run: .\test-restart.ps1
