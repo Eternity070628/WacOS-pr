@@ -1,0 +1,38 @@
+name: Build 73 - combined search changes
+on:
+  push:
+    branches: ['qa/b73-search-integration-v2']
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    env:
+      WACOS_EDICAO_UNICA: '1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Apply all three independently tested commits
+        run: |
+          if ((git rev-parse HEAD^) -ne '908e880b052161cf062b1acd18340af5d5a36f7c') { throw 'unexpected base' }
+          git fetch --no-tags --depth=3 origin refs/heads/qa/b73-spotlight-scorer-7a1391f-v1 refs/heads/qa/b73-spotlight-dock-8042107-v2 refs/heads/qa/b73-app-visibility-4246fa3-v1
+          if ($LASTEXITCODE) { throw 'fetch candidates' }
+          git cherry-pick --no-commit 7a1391fc3f1595919cd8d4106dfdb291c31d4d6b 80421075e231e6a46c852b23cd38b27deae110b1 4246fa37d37d453aee4b879d22d9e59441884ae0
+          if ($LASTEXITCODE) { throw 'conflict' }
+          git diff --cached --stat
+          git diff --cached --check
+          if ($LASTEXITCODE) { throw 'diff' }
+      - name: Test the combined Shell
+        working-directory: rust-teste
+        run: cargo test --locked -p wacos-shell
+      - name: Build Rust workspace including 32-bit DLLs
+        run: |
+          rustup target add i686-pc-windows-msvc
+          if ($LASTEXITCODE) { throw 'target' }
+          ./rust-teste/build-rust.ps1 -Unica -Debug -SemRecursos
