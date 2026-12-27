@@ -1,0 +1,65 @@
+name: Calculator test isolation - Windows
+on:
+  push:
+    branches: ['qa/b74-calc-race-01dd523-wait']
+permissions:
+  contents: read
+env:
+  WACOS_EDICAO_UNICA: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [shell-tests, release]
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: rust-teste
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Check tested revision
+        run: |
+          if ((git rev-parse HEAD^) -ne '01dd523acb5e0ad4e35efa16ee33984573df09c5') { throw 'wrong candidate' }
+          if ((git rev-parse HEAD~2) -ne 'a3b23a4c0bf41bf5ab3d21323777216c496dc336') { throw 'wrong parent' }
+          git diff --check HEAD~2 HEAD^
+          if ($LASTEXITCODE) { throw 'whitespace' }
+          git diff --exit-code HEAD^ HEAD -- .
+      - name: Reproduce race on unmodified Build 74
+        if: matrix.check == 'shell-tests'
+        run: |
+          git restore --source=HEAD~2 -- apps/calculadora/src/main.rs
+          cargo test --locked -p wacos-calculadora -- --test-threads=1
+          if ($LASTEXITCODE) { throw 'serial baseline' }
+          $bin = (Get-ChildItem target/debug -Recurse -Filter 'WacOSCalculator-*.exe' | Select-Object -First 1).FullName
+          if (!$bin) { throw 'test executable' }
+          for ($i=1; $i -le 50; $i++) {
+            $p = Start-Process -FilePath $bin -ArgumentList '--test-threads=8' -WindowStyle Hidden -PassThru -Wait -RedirectStandardOutput before.log
+            if ($p.ExitCode -ne 0) { Get-Content before.log; Write-Host "Reproduced state race in run $i with exit $($p.ExitCode)"; break }
+          }
+          if ($i -gt 50) { throw 'race not observed' }
+          git restore --source=HEAD^ -- apps/calculadora/src/main.rs
+          git diff --exit-code HEAD^ -- .
+      - name: Run full suite and 100 parallel repetitions
+        if: matrix.check == 'shell-tests'
+        run: |
+          cargo test --locked -p wacos-calculadora
+          if ($LASTEXITCODE) { throw 'default suite' }
+          $bin = (Get-ChildItem target/debug -Recurse -Filter 'WacOSCalculator-*.exe' | Select-Object -First 1).FullName
+          if (!$bin) { throw 'test executable' }
+          for ($i=1; $i -le 100; $i++) {
+            $p = Start-Process -FilePath $bin -ArgumentList '--test-threads=8' -WindowStyle Hidden -PassThru -Wait -RedirectStandardOutput after.log
+            if ($p.ExitCode -ne 0 -or !(Select-String -Path after.log -Pattern 'test result: ok. 5 passed')) { Get-Content after.log; throw "failed on $i" }
+          }
+          Write-Host "100 parallel runs passed"
+      - name: Build release
+        if: matrix.check == 'release'
+        run: cargo build --locked --release -p wacos-calculadora
