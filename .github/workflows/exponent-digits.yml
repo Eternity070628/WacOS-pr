@@ -1,0 +1,57 @@
+name: exponent-digits - Windows
+on:
+  push:
+    branches: ['qa/b74-exponent-digits-0ab0a68-v105']
+permissions:
+  contents: read
+env:
+  WACOS_EDICAO_UNICA: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [shell-tests, release]
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: rust-teste
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Check tested revision
+        run: |
+          if ((git rev-parse HEAD^) -ne '0ab0a686f5dbd9a28ee2e972fabe6d0d73d1ba40') { throw 'wrong candidate' }
+          if ((git rev-parse HEAD~2) -ne 'a3b23a4c0bf41bf5ab3d21323777216c496dc336') { throw 'wrong parent' }
+          git diff --check HEAD~2 HEAD^
+          if ($LASTEXITCODE) { throw 'whitespace' }
+          git diff --exit-code HEAD^ HEAD -- .
+      - name: Reproduce on unpatched Build 74
+        if: matrix.check == 'shell-tests'
+        run: |
+          $path = 'apps/calculadora/src/main.rs'
+          $candidate = Get-Content -LiteralPath $path -Raw
+          git restore --source=HEAD~2 -- $path
+          if ($LASTEXITCODE) { throw 'missing baseline' }
+          $old = Get-Content -LiteralPath $path -Raw
+          $marker = 'fn contas() {'
+          $before = $old.Substring(0,$old.IndexOf($marker)) + $candidate.Substring($candidate.IndexOf($marker))
+          Set-Content -LiteralPath $path -Value $before -Encoding utf8NoBOM -NoNewline
+          cargo test --locked -p wacos-calculadora testes::contas -- --nocapture 2>&1 | Tee-Object -FilePath ../before.txt
+          if ($LASTEXITCODE -ne 101 -or !(Select-String -Path ../before.txt -Pattern 'testes::contas.*FAILED')) { throw 'missing failing regression' }
+          git restore --source=HEAD^ -- $path
+          if ($LASTEXITCODE) { throw 'restore' }
+          git diff --exit-code HEAD^ -- .
+      - name: Test fixed package
+        if: matrix.check == 'shell-tests'
+        run: cargo test --locked -p wacos-calculadora
+      - name: Build the release Shell
+        if: matrix.check == 'release'
+        run: cargo build --locked --release -p wacos-calculadora
