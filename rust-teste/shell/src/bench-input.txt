@@ -1,0 +1,42 @@
+use std::hint::black_box;
+use std::time::Instant;
+fn compare(mut before: impl FnMut() -> i64, mut after: impl FnMut() -> i64) {
+    assert_eq!(before(), after());
+    fn measure(f: &mut impl FnMut() -> i64) -> u128 {
+        let t = Instant::now();
+        black_box(f());
+        t.elapsed().as_micros()
+    }
+    let (mut a,mut b) = (vec![],vec![]);
+    for i in 0..11 {
+        if i%2 == 0 { a.push(measure(&mut before)); b.push(measure(&mut after)); }
+        else { b.push(measure(&mut after)); a.push(measure(&mut before)); }
+    }
+    a.sort(); b.sort();
+    println!("MEDIAN_us old={} new={} gain={:.2}x", a[5],b[5],a[5] as f64/b[5] as f64);
+}
+
+fn main() {
+    let labels = ["VisualStudio Code", "İletişim", "Configurações", "中文输入法", "École", "Işık Ağı", "ΟΣ", "🙂File", "Safari", "A\u{307}BC", "iTunes", "Spotify", "Chrome", "Γεια σου", "文件管理", "a123bcd", "a1234bcd", "", "z", "a_b/c.d", "測試 자료"];
+    let mut names:Vec<String> = labels.iter().map(|s|s.to_string()).collect();
+    for i in 0..2000 { names.push(format!("{}{}-{}_{i}.exe", labels[i%labels.len()], i%37, labels[(i/19)%labels.len()])); }
+    let mut queries:Vec<_> = labels.to_vec();
+    queries.extend(["", "  ", "vsc", "code   visual", "a", "中文", "a b", "İ", "中\t文", "a  b  c", "spofity", "abcd", "a123", "文件", "  Ӓ  ", "Γεια", "🙂", "z.", "İle", "download", "aaaa", "a12345q", "VS", "gui", "ite", "safar", "a\u{307}"]);
+    for n in &names {assert_eq!(old::fold(n),new::fold(n));}
+    for q in &queries {
+        let fq = old::fold(q);
+        assert_eq!(fq,new::fold(q));
+        let mut scorer = new::Scorer::new(&fq);
+        for n in &names { assert_eq!(old::smart_score(n,&fq), scorer.score(n), "{n:?} {q:?}"); }
+    }
+    println!("PARITY {} scores, {} folds",queries.len()*names.len(),names.len()+queries.len());
+    compare(|| {
+        let mut sum=0;
+        for q in &queries { let fq=old::fold(black_box(q)); for n in &names {sum+=old::smart_score(black_box(n),&fq) as i64;} }
+        sum
+    },|| {
+        let mut sum=0;
+        for q in &queries { let fq=new::fold(black_box(q)); let mut scorer=new::Scorer::new(&fq); for n in &names {sum+=scorer.score(black_box(n)) as i64;} }
+        sum
+    });
+}
