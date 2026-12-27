@@ -759,29 +759,77 @@ fn learned_bonus(a: &LApp, q: &str) -> i32 {
     }
     bonus
 }
-/// apps do Dock: fixado (+20), aberto agora (+12), usado nas últimas 24 h (+6)
-fn dock_bonus(a: &LApp) -> i32 {
-    let p = a.parsing.to_lowercase();
-    let file = p.rsplit(['\\', '/']).next().unwrap_or("").to_string();
-    for d in apps::list().iter() {
-        let (id, exe, launch) = (d.id.to_lowercase(), d.exe.to_lowercase(), d.launch.to_lowercase());
-        let same = id == format!("aumid:{p}") || id == p || launch == format!("shell:appsfolder\\{p}") || (file.len() > 4 && exe.ends_with(&file)) || d.name.eq_ignore_ascii_case(&a.name);
-        if !same {
-            continue;
+/// Campos usados pela busca, na ordem do Dock. Não copiar ícones nem janelas.
+struct DockEntry {
+    id: String,
+    exe: String,
+    launch: String,
+    name: String,
+    bonus: i32,
+}
+
+impl DockEntry {
+    fn new(d: &apps::App, now: u32) -> Self {
+        let recent = d.last_active != 0 && now.wrapping_sub(d.last_active) < 24 * 3600 * 1000;
+        Self {
+            id: d.id.to_lowercase(),
+            exe: d.exe.to_lowercase(),
+            launch: d.launch.to_lowercase(),
+            name: d.name.clone(),
+            bonus: 20 * i32::from(d.pinned) + 12 * i32::from(!d.wins.is_empty()) + 6 * i32::from(recent),
         }
-        let mut b = 0;
-        if d.pinned {
-            b += 20;
-        }
-        if !d.wins.is_empty() {
-            b += 12;
-        }
-        if d.last_active != 0 && unsafe { GetTickCount() }.wrapping_sub(d.last_active) < 24 * 3600 * 1000 {
-            b += 6;
-        }
-        return b;
     }
-    0
+
+    fn matches(&self, parsing: &str, file: &str, name: &str) -> bool {
+        self.id == parsing
+            || self.id.strip_prefix("aumid:") == Some(parsing)
+            || self.launch.strip_prefix("shell:appsfolder\\") == Some(parsing)
+            || (file.len() > 4 && self.exe.ends_with(file))
+            || self.name.eq_ignore_ascii_case(name)
+    }
+}
+
+fn dock_bonus(dock: &[DockEntry], a: &LApp) -> i32 {
+    let p = a.parsing.to_lowercase();
+    let file = p.rsplit(['\\', '/']).next().unwrap_or("");
+    // Vale a primeira correspondência, mesmo quando o bônus dela é zero.
+    dock.iter().find(|d| d.matches(&p, file, &a.name)).map_or(0, |d| d.bonus)
+}
+
+#[cfg(test)]
+mod dock_bonus_tests {
+    use super::*;
+
+    #[test]
+    fn matches_dock_identifiers_and_keeps_the_first_match() {
+        let d = apps::App {
+            id: "AUMID:Pkg!App".into(),
+            launch: "Shell:AppsFolder\\Store!App".into(),
+            exe: "C:\\Apps\\Éditeur.exe".into(),
+            name: "Editor".into(),
+            pinned: true,
+            wins: vec![apps::AppWin::default()],
+            last_active: u32::MAX - 10,
+            ..Default::default()
+        };
+        let entry = DockEntry::new(&d, 5);
+        for parsing in ["pkg!app", "AUMID:PKG!APP", "Store!App", "D:/Tools/ÉDITEUR.EXE"] {
+            let a = LApp { name: "Other".into(), parsing: parsing.into(), ..Default::default() };
+            assert_eq!(dock_bonus(std::slice::from_ref(&entry), &a), 38);
+        }
+        let mut a = LApp { name: "Other".into(), parsing: ".exe".into(), ..Default::default() };
+        assert_eq!(dock_bonus(std::slice::from_ref(&entry), &a), 0);
+        a.name = "EDITOR".into();
+        let first = apps::App { name: "Editor".into(), ..Default::default() };
+        assert_eq!(dock_bonus(&[DockEntry::new(&first, 5), entry], &a), 0);
+    }
+
+    #[test]
+    fn recent_bonus_expires_after_one_day() {
+        let d = apps::App { last_active: 1, ..Default::default() };
+        assert_eq!(DockEntry::new(&d, 86_400_000).bonus, 6);
+        assert_eq!(DockEntry::new(&d, 86_400_001).bonus, 0);
+    }
 }
 /// UserAssist: contagem de aberturas de cada programa/atalho/app da loja (nomes em ROT13), mantida pelo Windows
 fn user_assist_counts() -> HashMap<String, i32> {
@@ -2085,6 +2133,7 @@ fn rebuild() {
         return;
     }
     let mut apps_r: Vec<Res> = Vec::new();
+    let mut dock: Option<Vec<DockEntry>> = None;
     with_dados(|d| {
         for a in &d.apps {
             let mut sc = score(&a.name, &q);
@@ -2101,7 +2150,12 @@ fn rebuild() {
             if sc == 80 {
                 sc = 90; // começo de uma palavra do nome vale quase o começo do nome
             }
-            apps_r.push(res(Kind::App, &a.name, &a.parsing, "", sc + learned_bonus(a, &q) + dock_bonus(a)));
+            // Normalizar o Dock só uma vez por busca, e só quando houver algum app.
+            let entries = dock.get_or_insert_with(|| {
+                let now = unsafe { GetTickCount() };
+                apps::list().iter().map(|d| DockEntry::new(d, now)).collect()
+            });
+            apps_r.push(res(Kind::App, &a.name, &a.parsing, "", sc + learned_bonus(a, &q) + dock_bonus(entries, a)));
         }
     });
     let mut set_r: Vec<Res> = Vec::new();
