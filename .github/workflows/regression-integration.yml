@@ -1,0 +1,35 @@
+name: Combined regression tests
+on:
+  push:
+    branches: ['qa/b74-integration-0ab0a686']
+permissions:
+  contents: read
+env:
+  WACOS_EDICAO_UNICA: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+jobs:
+  test:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Combine five independent changes with Git
+        run: |
+          if ((git rev-parse HEAD^) -ne 'a3b23a4c0bf41bf5ab3d21323777216c496dc336') { throw 'wrong base' }
+          $revs = @('f886770a8c15056ca5fcc9fe46a850dc723f7d9d','bbe8101825f725ccdf8620d42a5e4378216a0fc0','fbeceae1717daba6ef1a514c1192f1e9aa96ae8e','6572760eb09b75d23fdfe79cfb021812be7342a7','0ab0a686f5dbd9a28ee2e972fabe6d0d73d1ba40')
+          git fetch --no-tags --depth=2 origin @revs
+          if ($LASTEXITCODE) { throw 'fetch' }
+          foreach ($rev in $revs) {
+            if ((git rev-parse "$rev^") -ne 'a3b23a4c0bf41bf5ab3d21323777216c496dc336') { throw 'unexpected parent' }
+            git cherry-pick --no-commit $rev
+            if ($LASTEXITCODE) { throw "conflict in $rev" }
+          }
+          git diff --cached --stat
+          git diff --cached --check
+      - name: Run combined tests
+        working-directory: rust-teste
+        run: cargo test --locked -p wacos-shell -p wacos-calculadora
