@@ -1,0 +1,22 @@
+name: Verify restart with official Build 74
+on:
+  push:
+    branches: ['qa/real-shell-recovery-95e0c91-v82']
+permissions:
+  contents: read
+jobs:
+  real-shell:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          sparse-checkout: |
+            instalador
+      - name: Lock destination and verify the real Shell and Dock return
+        shell: powershell
+        run: |
+          if ((git rev-parse HEAD^) -ne '95e0c911249b4377aabe1f8572f55d5986d1d7db') {throw 'candidate'}
+          .\test-shell.ps1
