@@ -337,9 +337,6 @@ fn settle() {
 fn split_bar(t: &str) -> Vec<String> {
     t.split('|').filter(|x| !x.is_empty()).map(String::from).collect()
 }
-fn hidden(name: &str) -> bool {
-    split_bar(&shell::setting("launchpad_ocultos", "")).iter().any(|n| n == name)
-}
 /// Ferramentas do próprio Windows na lista de apps (System32, SysWOW64, Windows; Microsoft.Windows.*; pacotes do
 /// editor cw5n1h2txyewy e os atalhos gerados das Ferramentas do Windows). Os apps comuns da Microsoft ficam.
 pub fn app_do_sistema(name: &str, parsing: &str) -> bool {
@@ -369,15 +366,56 @@ pub fn app_do_sistema(name: &str, parsing: &str) -> bool {
     ];
     W.contains(&n.as_str())
 }
-/// tirado do painel pelo usuário ou do sistema (launchpad_sem_sistema)
-pub fn escondido(name: &str, parsing: &str) -> bool {
-    hidden(name) || (shell::setting("launchpad_sem_sistema", "1") == "1" && app_do_sistema(name, parsing))
+/// Uma leitura por lista, sem manter configurações antigas entre duas buscas.
+pub struct Visibilidade {
+    ocultos: std::collections::HashSet<String>,
+    sem_sistema: bool,
 }
+
+impl Visibilidade {
+    pub fn atual() -> Self {
+        Self::nova(&shell::setting("launchpad_ocultos", ""), shell::setting("launchpad_sem_sistema", "1") == "1")
+    }
+
+    fn nova(ocultos: &str, sem_sistema: bool) -> Self {
+        Self { ocultos: split_bar(ocultos).into_iter().collect(), sem_sistema }
+    }
+
+    pub fn escondido(&self, name: &str, parsing: &str) -> bool {
+        self.ocultos.contains(name) || (self.sem_sistema && app_do_sistema(name, parsing))
+    }
+}
+
+#[cfg(test)]
+mod visibilidade_tests {
+    use super::*;
+
+    #[test]
+    fn ocultos_mantem_nome_exato_e_nao_vazam_entre_listas() {
+        let v = Visibilidade::nova("|Editor||Editor|音乐|Meu App|", false);
+        assert!(v.escondido("Editor", "editor.exe"));
+        assert!(v.escondido("音乐", "music.exe"));
+        assert!(v.escondido("Meu App", "app.exe"));
+        assert!(!v.escondido("editor", "editor.exe"));
+        assert!(!v.escondido("", "empty.exe"));
+        assert!(!Visibilidade::nova("", false).escondido("Editor", "editor.exe"));
+    }
+
+    #[test]
+    fn filtro_do_sistema_respeita_a_opcao_e_a_excecao_wacos() {
+        let v = Visibilidade::nova("", true);
+        let path = r"C:\Windows\System32\example.exe";
+        assert!(v.escondido("Example", path));
+        assert!(!Visibilidade::nova("", false).escondido("Example", path));
+        assert!(!v.escondido("Run", r"C:\Windows\WacOSRun.exe"));
+    }
+}
+
 pub fn ocultar(name: &str) {
-    if hidden(name) {
+    let cur = shell::setting("launchpad_ocultos", "");
+    if split_bar(&cur).iter().any(|n| n == name) {
         return;
     }
-    let cur = shell::setting("launchpad_ocultos", "");
     shell::set_setting("launchpad_ocultos", &if cur.is_empty() { name.to_string() } else { format!("{cur}|{name}") });
     log!("launchpad: \"{name}\" oculto");
 }
@@ -525,8 +563,9 @@ fn loader() {
         l.ready
     };
     let foto = s().foto.is_some();
+    let visibilidade = foto.then(Visibilidade::atual);
     for a in found.iter_mut() {
-        if !a.px.is_empty() || (foto && escondido(&a.name, &a.parsing)) {
+        if !a.px.is_empty() || visibilidade.as_ref().is_some_and(|v| v.escondido(&a.name, &a.parsing)) {
             continue;
         }
         a.icon_exe = if a.proprio { exe_de(&a.parsing) } else { apps::apps_folder_icon_exe(&a.parsing) };
@@ -1551,10 +1590,11 @@ fn filter() {
     let st = s();
     let q = crate::spotlight::fold(&st.query); // sem acentos e com o "İ" do turco, como no Spotlight
     let cats = liquid::on() && st.cat > 0;
+    let visibilidade = Visibilidade::atual();
     let base: Vec<usize> = (0..st.all.len())
         .filter(|&i| {
             let a = &st.all[i];
-            !(cats && category_of(&a.name) != st.cat) && !escondido(&a.name, &a.parsing) && (q.is_empty() || crate::spotlight::fold(&a.name).contains(&q))
+            !(cats && category_of(&a.name) != st.cat) && !visibilidade.escondido(&a.name, &a.parsing) && (q.is_empty() || crate::spotlight::fold(&a.name).contains(&q))
         })
         .collect();
     let d = dados();

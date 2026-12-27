@@ -260,7 +260,8 @@ pub fn aquece() {
         return;
     }
     let m = medida(sc());
-    let v: Vec<(Res, String)> = with_dados(|d| d.apps.iter().filter(|a| !launchpad::escondido(&a.name, &a.parsing)).map(|a| res(Kind::App, &a.name, &a.parsing, "", 0)).collect::<Vec<_>>()).into_iter().map(|r| (r.clone(), icon_key(&r))).collect();
+    let visibilidade = launchpad::Visibilidade::atual();
+    let v: Vec<(Res, String)> = with_dados(|d| d.apps.iter().filter(|a| !visibilidade.escondido(&a.name, &a.parsing)).map(|a| res(Kind::App, &a.name, &a.parsing, "", 0)).collect::<Vec<_>>()).into_iter().map(|r| (r.clone(), icon_key(&r))).collect();
     std::thread::spawn(move || {
         let t0 = anim::now();
         let mut n = 0;
