@@ -1677,7 +1677,8 @@ fn build_mode() {
     let st = s();
     match st.mode {
         1 => {
-            let mut v: Vec<Res> = with_dados(|d| d.apps.iter().filter(|a| chip_allows(Kind::App, &a.name) && !launchpad::escondido(&a.name, &a.parsing)).map(|a| res(Kind::App, &a.name, &a.parsing, "", a.usage)).collect());
+            let visibilidade = launchpad::Visibilidade::atual();
+            let mut v: Vec<Res> = with_dados(|d| d.apps.iter().filter(|a| chip_allows(Kind::App, &a.name) && !visibilidade.escondido(&a.name, &a.parsing)).map(|a| res(Kind::App, &a.name, &a.parsing, "", a.usage)).collect());
             v.sort_by_key(|a| a.name.to_lowercase());
             let ord = split_bar(&shell::setting("apps_ordem", ""));
             if !ord.is_empty() {
@@ -4311,10 +4312,7 @@ fn rebuild_keep() {
 fn hide_app(rowi: i32) {
     let st = s();
     let name = st.res[st.rows[rowi as usize].res as usize].name.clone();
-    let mut hid = split_bar(&shell::setting("launchpad_ocultos", ""));
-    hid.push(name.clone());
-    shell::set_setting("launchpad_ocultos", &hid.join("|"));
-    log!("spotlight: \"{name}\" tirado do painel Apps");
+    launchpad::ocultar(&name);
     rebuild_keep();
 }
 fn apps_menu(h: HWND, l: LPARAM) {
