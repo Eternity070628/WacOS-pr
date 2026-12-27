@@ -1,0 +1,57 @@
+use std::hint::black_box;
+use std::time::Instant;
+fn compare(mut before: impl FnMut() -> i64, mut after: impl FnMut() -> i64) {
+    assert_eq!(before(), after());
+    fn measure(f: &mut impl FnMut() -> i64) -> u128 {
+        let t = Instant::now();
+        black_box(f());
+        t.elapsed().as_micros()
+    }
+    let (mut a,mut b) = (vec![],vec![]);
+    for i in 0..11 {
+        if i%2 == 0 { a.push(measure(&mut before)); b.push(measure(&mut after)); }
+        else { b.push(measure(&mut after)); a.push(measure(&mut before)); }
+    }
+    a.sort(); b.sort();
+    println!("MEDIAN_us old={} new={} gain={:.2}x", a[5],b[5],a[5] as f64/b[5] as f64);
+}
+
+mod shell {
+    use std::cell::RefCell;
+    thread_local! {
+        pub static SETTINGS:RefCell<(String,String)>=RefCell::new((String::new(),String::new()));
+    }
+    pub fn setting(key:&str,_:&str)->String {
+        SETTINGS.with(|s|if key=="launchpad_ocultos"{s.borrow().0.clone()}else{s.borrow().1.clone()})
+    }
+}
+fn main() {
+    let apps:Vec<_>=(0..500).map(|i| {
+        let name=match i%10 {0=>"Run".into(),1=>"音乐".into(),2=>"Editor".into(),3=>"editor".into(),_=>format!("App {i}")};
+        let parsing=match i%7 {0=>r"C:\Windows\Run.exe".into(),1=>"Microsoft.Windows.App".into(),2=>"WacOSRun.exe".into(),_=>format!("Pkg{i}!App")};
+        (name,parsing)
+    }).collect();
+    let mut count=0;
+    for n in [0,8,64] {
+        let mut hidden=String::new();
+        if n>0 {hidden="|Editor||Editor|音乐|".into();for i in 0..n {hidden.push_str(&format!("App {i}|"));}}
+        for flag in ["0","1"] {
+            shell::SETTINGS.with(|s|*s.borrow_mut()=(hidden.clone(),flag.into()));
+            let v=new::Visibilidade::atual();
+            for (name,path) in &apps {
+                assert_eq!(old::escondido(name,path),v.escondido(name,path)); count+=1;
+            }
+            println!("500 apps x10, hidden extras={n}, system filter={flag}");
+            compare(||{
+                let mut sum=0;
+                for _ in 0..10 {for (name,path) in &apps {sum+=old::escondido(black_box(name),path) as i64;}}
+                sum
+            },||{
+                let mut sum=0;
+                for _ in 0..10 {let v=new::Visibilidade::atual();for (name,path) in &apps {sum+=v.escondido(black_box(name),path) as i64;}}
+                sum
+            });
+        }
+    }
+    println!("PARITY {count} visibility decisions");
+}
