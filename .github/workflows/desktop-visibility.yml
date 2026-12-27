@@ -1,0 +1,46 @@
+name: Desktop folder visibility - Windows
+on:
+  push:
+    branches: ['qa/desktop-visibility-cb95420-v90']
+permissions:
+  contents: read
+env:
+  WACOS_EDICAO_UNICA: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [shell-tests, release]
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: rust-teste
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Check tested revision
+        run: |
+          if ((git rev-parse HEAD^) -ne 'cb95420fda6536f034e2bdc6ee382c7b9b14453c') { throw 'wrong candidate' }
+          if ((git rev-parse HEAD~2) -ne 'a3b23a4c0bf41bf5ab3d21323777216c496dc336') { throw 'wrong parent' }
+          git diff --check HEAD~2 HEAD^
+          if ($LASTEXITCODE) { throw 'whitespace' }
+          git diff --exit-code HEAD^ HEAD -- .
+      - name: Run the full Shell suite
+        if: matrix.check == 'shell-tests'
+        run: cargo test --locked -p wacos-shell
+      - name: Verify real Windows attributes and simulated incomplete listing
+        if: matrix.check == 'shell-tests'
+        run: |
+          Get-Content ../visibility-qa.rs -Raw | Add-Content -LiteralPath shell/src/mesa.rs -Encoding utf8
+          cargo test --locked -p wacos-shell windows_folder_visibility_qa -- --nocapture
+      - name: Build the release Shell
+        if: matrix.check == 'release'
+        run: cargo build --locked --release -p wacos-shell
