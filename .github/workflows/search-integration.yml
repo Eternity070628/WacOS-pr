@@ -1,0 +1,59 @@
+name: Build 74 - combined search changes
+on:
+  push:
+    branches: ['qa/b74-search-integration-v1']
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    env:
+      WACOS_EDICAO_UNICA: '1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Apply all three independently tested commits
+        run: |
+          if ((git rev-parse HEAD^) -ne 'a3b23a4c0bf41bf5ab3d21323777216c496dc336') { throw 'unexpected base' }
+          git fetch --no-tags --depth=3 origin refs/heads/qa/b74-spotlight-scorer-b354656-v1 refs/heads/qa/b74-spotlight-dock-a2466ad-v1 refs/heads/qa/b74-app-visibility-246170c-v1
+          if ($LASTEXITCODE) { throw 'fetch candidates' }
+          git cherry-pick --no-commit b3546561a7845cc642a5c60c84a76bc67338fff5 a2466ad9d8f370e8062cfeca27cc9f615298f270 246170c9d83bffbf2e31f811cc3b7f2d39e8b3df
+          if ($LASTEXITCODE) { throw 'conflict' }
+          git diff --cached --stat
+          git diff --cached --check
+          if ($LASTEXITCODE) { throw 'diff' }
+      - name: Check unmodified Gancho on the same runner and build under the correct optimization
+        working-directory: rust-teste
+        run: |
+          git diff --exit-code HEAD -- gancho
+          if ($LASTEXITCODE) { throw 'gancho changed' }
+          cargo build --locked -p wacos-gancho > "$env:RUNNER_TEMP/base.log" 2>&1
+          if ($LASTEXITCODE) {
+            Get-Content "$env:RUNNER_TEMP/base.log" | Select-String 'LNK2019|LNK1120'
+            if (!(Select-String 'LNK1120' "$env:RUNNER_TEMP/base.log")) { throw 'unexpected error' }
+          }
+          @'
+
+          [profile.dev.package.wacos-gancho]
+          opt-level = 3
+          codegen-units = 1
+          debug-assertions = false
+          overflow-checks = false
+          '@ | Add-Content .cargo/config.toml
+          rustup target add i686-pc-windows-msvc
+          if ($LASTEXITCODE) { throw 'target' }
+          cargo build --locked -p wacos-gancho
+          if ($LASTEXITCODE) { throw '64-bit' }
+          cargo build --locked -p wacos-gancho --target i686-pc-windows-msvc
+          if ($LASTEXITCODE) { throw '32-bit' }
+      - name: Build Rust workspace including 32-bit DLLs
+        run: ./rust-teste/build-rust.ps1 -Unica -Debug -SemRecursos
+      - name: Test the combined Shell
+        working-directory: rust-teste
+        run: cargo test --locked -p wacos-shell
