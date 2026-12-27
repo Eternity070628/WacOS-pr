@@ -1,0 +1,45 @@
+name: Build 73 - spotlight-dock
+on:
+  push:
+    branches: ['qa/b73-spotlight-dock-8042107-v2']
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      WACOS_EDICAO_UNICA: '1'
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Compare old and new on identical inputs
+        working-directory: rust-teste/shell/src
+        run: |
+          if ((git rev-parse HEAD^) -ne '80421075e231e6a46c852b23cd38b27deae110b1') { throw "unexpected candidate" }
+          if ((git rev-parse HEAD~2) -ne '908e880b052161cf062b1acd18340af5d5a36f7c') { throw "unexpected baseline" }
+          git diff --check HEAD~2 HEAD^
+          if ($LASTEXITCODE) { throw 'whitespace' }
+          $old = (git show HEAD~2:rust-teste/shell/src/spotlight.rs) -join "`n"
+          $new = Get-Content spotlight.rs -Raw
+          $a = $old.IndexOf('fn dock_bonus(')
+          $b = $new.IndexOf('struct DockEntry<')
+          $old.Substring($a,$old.IndexOf('/// UserAssist:', $a)-$a).Replace('fn dock_bonus(', 'fn before(dock: &[apps::App], now: u32, ').Replace('apps::list()', 'dock').Replace('unsafe { GetTickCount() }','now') | Set-Content bench.rs
+          $new.Substring($b,$new.IndexOf('#[cfg(test)]', $b)-$b) | Add-Content bench.rs
+          Get-Content bench-input.txt -Raw | Add-Content bench.rs
+          rustc --edition=2021 -O -Awarnings bench.rs -o "$env:RUNNER_TEMP/bench.exe"
+          if ($LASTEXITCODE) { throw 'bench compilation' }
+          & "$env:RUNNER_TEMP/bench.exe"
+          if ($LASTEXITCODE) { throw 'parity' }
+      - name: Shell tests
+        working-directory: rust-teste
+        run: |
+          cargo test --locked -p wacos-shell
+          if ($LASTEXITCODE) { throw 'tests' }
+      - name: Release build
+        working-directory: rust-teste
+        run: cargo build --locked --release -p wacos-shell

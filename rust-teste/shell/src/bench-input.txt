@@ -1,0 +1,68 @@
+use std::hint::black_box;
+use std::time::Instant;
+fn compare(mut before: impl FnMut() -> i64, mut after: impl FnMut() -> i64) {
+    assert_eq!(before(), after());
+    fn measure(f: &mut impl FnMut() -> i64) -> u128 {
+        let t = Instant::now();
+        black_box(f());
+        t.elapsed().as_micros()
+    }
+    let (mut a,mut b) = (vec![],vec![]);
+    for i in 0..11 {
+        if i%2 == 0 { a.push(measure(&mut before)); b.push(measure(&mut after)); }
+        else { b.push(measure(&mut after)); a.push(measure(&mut before)); }
+    }
+    a.sort(); b.sort();
+    println!("MEDIAN_us old={} new={} gain={:.2}x", a[5],b[5],a[5] as f64/b[5] as f64);
+}
+
+#[derive(Default)]
+struct LApp { name:String, parsing:String }
+struct Res {name:String, target:String, score:i32}
+fn result(a:&LApp)->Res {Res{name:a.name.clone(),target:a.parsing.clone(),score:0}}
+mod apps {
+    #[derive(Default)]
+    pub struct App {pub name:String,pub id:String,pub exe:String,pub launch:String,pub pinned:bool,pub wins:Vec<usize>,pub last_active:u32}
+}
+fn main() {
+    let dock:Vec<_>=(0..32).map(|i| apps::App{
+        id:format!("AUMID:Pkg{i}!App"), name:format!("Ed{i}"),exe:format!("C:\\Program Files\\Éditeur{i}.exe"),
+        launch:format!("Shell:AppsFolder\\Store{i}!App"),pinned:i%2==1,wins:vec![1;i%3],last_active:[0,1,u32::MAX-10,999][i%4]
+    }).collect();
+    let mut candidates=Vec::new();
+    for i in 0..64 {
+        for p in [format!("pkg{i}!app"),format!("AuMId:Pkg{i}!app"),format!("STORE{i}!APP"),format!("D:/Tools/ÉDITEUR{i}.EXE"),format!("C:\\windows\\Éditeur{i}.exe"),format!("未知{i}"),format!(".exe"),String::new()] {
+            for name in ["Other".to_string(),format!("ED{i}"),"eD0".into()] {candidates.push(LApp{name,parsing:p.clone()});}
+        }
+    }
+    let mut count=0;
+    for now in [0,1000,86400000,86400001,u32::MAX] {
+        for d in [&dock[..],&dock[..0],&dock[1..2]] {
+            let mut results:Vec<_>=candidates.iter().map(result).collect();
+            apply_dock_bonus(&mut results,d,now);
+            for (a,r) in candidates.iter().zip(results) {
+                assert_eq!(before(d,now,a),r.score,"{} {}",a.name,a.parsing);
+                count+=1;
+            }
+        }
+    }
+    println!("PARITY {count} scores");
+    for size in [1,16,128] {
+        let batch:Vec<_> = candidates.iter().step_by(11).take(size).collect();
+        let mut results:Vec<_>=batch.iter().map(|a|result(a)).collect();
+        println!("Candidates={size}, Dock=32, repetitions=40");
+        compare(|| {
+            let mut sum=0;
+            for _ in 0..40 {for a in &batch {sum+=before(black_box(&dock),1000,black_box(a)) as i64;}}
+            sum
+        },|| {
+            let mut sum=0;
+            for _ in 0..40 {
+                for r in &mut results {r.score=0;}
+                apply_dock_bonus(black_box(&mut results),black_box(&dock),1000);
+                for r in &results {sum+=r.score as i64;}
+            }
+            sum
+        });
+    }
+}
