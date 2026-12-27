@@ -76,6 +76,17 @@ if ($abertos) {
     }
 }
 $shellAberto = [bool](Get-Process WacOSShell, SequoiaShell -ErrorAction SilentlyContinue)
+# O Shell consulta atualizações 90 s depois de abrir. Não o fechar de novo
+# na primeira consulta após uma falha persistente (ex.: DLL em uso).
+$versaoPacote = ''
+if ($Atualizar -and $Silencioso -and (Test-Path "$src\bin\versao.txt")) {
+    $versaoPacote = Get-Content -LiteralPath "$src\bin\versao.txt" -TotalCount 1
+    $versaoAnterior, $ate = $env:WACOS_UPDATE_RECOVERY -split '\|', 2
+    [long]$limite = 0
+    if ($versaoPacote -and $versaoAnterior -eq $versaoPacote -and [long]::TryParse($ate, [ref]$limite) -and [DateTime]::UtcNow.Ticks -lt $limite) {
+        throw "Waiting to retry WacOS $versaoPacote after an update failure."
+    }
+}
 $build = [Environment]::OSVersion.Version.Build
 if ($build -lt 22621) {
     Write-Host "Aviso: este Windows (build $build) é mais antigo que o Windows 11 22H2. Partes do Shell (vidro, captura) podem não funcionar."
@@ -95,6 +106,27 @@ function Ajudante([string[]]$lista) {
     return $null
 }
 $ajudante = Ajudante @((Join-Path $src '..\bin\WacOSShell.exe'), (Join-Path $src 'bin\WacOSShell.exe'), (Join-Path $dest 'bin\WacOSShell.exe'))
+# Só reabrir o que estava rodando e apenas com uma instalação íntegra.
+function Reabrir-AposFalha($exe, $nomes) {
+    if (-not $exe -or (Get-Process -Name $nomes -ErrorAction SilentlyContinue)) { return }
+    $anterior = $env:WACOS_UPDATE_RECOVERY
+    try {
+        if ($versaoPacote) { $env:WACOS_UPDATE_RECOVERY = "$versaoPacote|$([DateTime]::UtcNow.AddMinutes(5).Ticks)" }
+        Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe)
+    } catch {
+        Write-Warning "Could not restart $exe after the update failed. $_"
+    } finally {
+        $env:WACOS_UPDATE_RECOVERY = $anterior
+    }
+}
+$exeAnterior = $null
+if ($Atualizar -and $shellAberto) {
+    if (Get-Process WacOSShell -ErrorAction SilentlyContinue) { $exeAnterior = "$dest\bin\WacOSShell.exe" }
+    elseif ($temVelho) { $exeAnterior = "$velho\bin\SequoiaShell.exe" }
+}
+$barrasAbertas = $false
+$seguroReabrir = $true
+try {
 if (Get-Process WacOSShell, SequoiaShell -ErrorAction SilentlyContinue) {
     if (-not $Atualizar -and -not (Pergunta 'O WacOS está aberto. Fechar para instalar a versão nova?')) { exit }
     if ($Atualizar) { Write-Host 'Fechando o WacOS para atualizar (ele abre de novo no fim)...' }
@@ -153,6 +185,7 @@ if ($Atualizar -and $src -ne $dest) {
     }
 }
 try {
+    $seguroReabrir = $false
     # cursor-leopard: o cursor do tema Mac OS X Leopard, em <instalação>\cursor\Leopard (o Shell aplica ao entrar no tema)
     if (Test-Path "$src\cursor-leopard\Leopard") {
         Copy-WacOSFolder "$src\cursor-leopard\Leopard" "$dest\cursor\Leopard"
@@ -173,6 +206,7 @@ try {
     if ($src -ne $dest -and (Test-Path "$src\bin\versao.txt")) {
         Copy-Item -LiteralPath "$src\bin\versao.txt" -Destination "$dest\bin\versao.txt" -Force
     }
+    $seguroReabrir = $true
 } catch {
     $failure = $_
     if ($backup) {
@@ -190,6 +224,7 @@ try {
             } catch { $restored = $false }
         }
         if (-not $restored) { throw "Rollback incomplete. Backup: $backup. $failure" }
+        $seguroReabrir = $true
     }
     throw $failure
 } finally {
@@ -314,6 +349,13 @@ if ($Atualizar) {  # só os arquivos; o resto (ajustes, fontes, cursor, atalho, 
     elseif ($Silencioso) { Write-Host "`nAtualizado." }
     else { Write-Host "`nAtualizado."; if (Pergunta 'Abrir o WacOS agora?') { Start-Process $exe -WorkingDirectory (Split-Path $exe) } }
     exit 0
+}
+} catch {
+    if ($Atualizar -and $seguroReabrir) {
+        if ($barrasAbertas) { Reabrir-AposFalha "$dest\bin\WacOSTitleBars.exe" 'WacOSTitleBars' }
+        Reabrir-AposFalha $exeAnterior @('WacOSShell','SequoiaShell')
+    }
+    throw
 }
 
 # 1c. O que é da Apple e não vem no pacote do GitHub (fontes SF, sons de alerta, cursor): baixado aqui, no próprio
