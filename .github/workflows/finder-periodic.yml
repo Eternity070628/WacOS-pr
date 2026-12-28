@@ -1,0 +1,56 @@
+name: Finder Build 73 to 74 periodic checks
+on:
+  push:
+    branches: ['qa/finder-periodic-302']
+permissions:
+  contents: read
+env:
+  WACOS_EDICAO_UNICA: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 22
+    defaults:
+      run:
+        working-directory: rust-teste
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check writer identity and build fixture writer
+        run: |
+          git fetch --no-tags --depth=1 origin 908e880b052161cf062b1acd18340af5d5a36f7c
+          if ($LASTEXITCODE) { throw 'fetch' }
+          git diff --exit-code FETCH_HEAD HEAD^ -- shell/src/indice.rs
+          if ($LASTEXITCODE) { throw 'writer differs' }
+          $s = Get-Content shell/src/indice.rs -Raw
+          function Get-SourcePart($a,$b) {
+            $pos=$s.IndexOf($a)
+            if ($pos -lt 0) { throw $a }
+            $s.Substring($pos, $s.IndexOf($b,$pos)-$pos)
+          }
+          $p = Get-SourcePart 'const ROOT:' 'pub struct Hit'
+          $p += Get-SourcePart 'static ULTIMA_COMPLETA:' 'fn agora_ft('
+          $p += Get-SourcePart 'fn save(ix:' 'fn load(ix:'
+          $p += Get-SourcePart 'fn grava_vivo()' 'fn le_vivo()'
+          $p += Get-SourcePart 'fn add_node(ix:' 'fn with_test_index('
+          $p += Get-Content ../writer.rs -Raw
+          Set-Content writer.rs $p -Encoding utf8NoBOM
+          rustc --edition=2021 writer.rs
+      - name: Trace real window timers and index reads
+        run: |
+          $main = 'apps/finder/src/main.rs'
+          $search = 'apps/finder/src/search.rs'
+          $s = (Get-Content $main -Raw).Replace('T_TAHOE => {','T_TAHOE => { eprintln!("QA_TICK");').Replace('let workers = thumbs::start(h, WM_APP_THUMB);','eprintln!("QA_READY"); let workers = thumbs::start(h, WM_APP_THUMB);')
+          Set-Content $main $s -Encoding utf8NoBOM
+          $s = (Get-Content $search -Raw).Replace('let f = index_file();','eprintln!("QA_READ"); let f = index_file();')
+          Set-Content $search $s -Encoding utf8NoBOM
+          git diff --stat
+          cargo build --locked --release -p wacos-finder
+      - name: Compare four processes through two 120 second windows
+        run: python -u ../period.py
