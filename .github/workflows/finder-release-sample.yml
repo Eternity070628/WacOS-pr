@@ -1,0 +1,54 @@
+name: Finder published Build 74 with liquid_glass
+on:
+  push:
+    branches: ['qa/finder-release-sample-304']
+permissions:
+  contents: read
+env:
+  WACOS_EDICAO_UNICA: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 22
+    defaults:
+      run:
+        working-directory: rust-teste
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check writer identity and build fixture writer
+        run: |
+          git fetch --no-tags --depth=1 origin 908e880b052161cf062b1acd18340af5d5a36f7c
+          if ($LASTEXITCODE) { throw 'fetch' }
+          git diff --exit-code FETCH_HEAD HEAD^ -- shell/src/indice.rs
+          if ($LASTEXITCODE) { throw 'writer differs' }
+          $s = Get-Content shell/src/indice.rs -Raw
+          function Get-SourcePart($a,$b) {
+            $pos=$s.IndexOf($a)
+            if ($pos -lt 0) { throw $a }
+            $s.Substring($pos, $s.IndexOf($b,$pos)-$pos)
+          }
+          $p = Get-SourcePart 'const ROOT:' 'pub struct Hit'
+          $p += Get-SourcePart 'static ULTIMA_COMPLETA:' 'fn agora_ft('
+          $p += Get-SourcePart 'fn save(ix:' 'fn load(ix:'
+          $p += Get-SourcePart 'fn grava_vivo()' 'fn le_vivo()'
+          $p += Get-SourcePart 'fn add_node(ix:' 'fn with_test_index('
+          $p += Get-Content ../writer.rs -Raw
+          Set-Content writer.rs $p -Encoding utf8NoBOM
+          rustc --edition=2021 writer.rs
+      - name: Check upstream release and run original Finder
+        run: |
+          curl.exe --fail --location --retry 2 --silent --show-error 'https://github.com/renzyxreal/WacOS/releases/download/build-74/WacOS-build-74.zip' -o finder-package.zip
+          if ($LASTEXITCODE -or (Get-FileHash finder-package.zip).Hash -ne '4cfba02f8bd5963f474c80afcb88d0c619b8d44b48182f59c9cfd31900d0e032') { throw 'release checksum' }
+          python -u ../release.py
+      - name: Inspect Finder exit evidence
+        if: always()
+        run: |
+          Get-WinEvent -FilterHashtable @{LogName='Application';Id=1000,1001;StartTime=(Get-Date).AddMinutes(-12)} -ErrorAction SilentlyContinue | Where-Object Message -Match 'WacOSFinder' | Select-Object -First 5 | Format-List Id,TimeCreated,Message
+          exit 0
