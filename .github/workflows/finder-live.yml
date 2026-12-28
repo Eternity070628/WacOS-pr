@@ -1,0 +1,78 @@
+name: Finder live tests
+on:
+  push:
+    branches: ['qa/finder-live-301']
+permissions:
+  contents: read
+env:
+  WACOS_EDICAO_UNICA: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+jobs:
+  finder:
+    runs-on: windows-2025
+    timeout-minutes: 18
+    defaults:
+      run:
+        working-directory: rust-teste
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Build original tests
+        run: |
+          if ((git rev-parse HEAD^) -ne 'a3b23a4c0bf41bf5ab3d21323777216c496dc336') { throw 'unexpected base' }
+          git diff --exit-code HEAD^ -- .
+          if ($LASTEXITCODE) { throw 'unexpected source change' }
+          Get-CimInstance Win32_OperatingSystem | Select-Object Caption,BuildNumber
+          Get-CimInstance Win32_VideoController | Select-Object Name
+          cargo test --locked -p wacos-finder --no-run
+      - name: Spare shutdown
+        if: always()
+        run: cargo test --locked -p wacos-finder reserve_shutdown_destroys_only_an_unclaimed_window -- --ignored --nocapture
+      - name: DirectComposition recovery
+        if: always()
+        run: cargo test --locked -p wacos-finder recupera_na_mesma_janela -- --ignored --nocapture
+      - name: Run portable Everything with real NTFS indexing
+        if: always()
+        run: |
+          $d = Join-Path $env:RUNNER_TEMP 'FinderLive'
+          New-Item -ItemType Directory -Path $d | Out-Null
+          $fixture = Join-Path $d 'qaFinderWac74NoMatchElsewhere501.txt'
+          Set-Content $fixture 'qa'
+          "WACOS_FINDER_LIVE_FIXTURE=$fixture" >> $env:GITHUB_ENV
+          $env:WACOS_FINDER_LIVE_EVERYTHING_INSTANCE = 'finderqa'
+          'WACOS_FINDER_LIVE_EVERYTHING_INSTANCE=finderqa' >> $env:GITHUB_ENV
+          foreach ($v in '1.4.1.1032','1.4.1.1028') {
+            try {
+              Invoke-WebRequest "https://www.voidtools.com/Everything-$v.x64.zip" -OutFile "$d/app.zip" -TimeoutSec 45
+              Expand-Archive -LiteralPath "$d/app.zip" -DestinationPath $d
+              break
+            } catch { Write-Host $_.Exception.Message }
+          }
+          $exe = Join-Path $d 'Everything.exe'
+          $sig = Get-AuthenticodeSignature $exe
+          Write-Host "Everything $v $($sig.Status) $($sig.SignerCertificate.Subject)"
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'voidtools|David Carpenter') { throw 'signature' }
+          $p = Start-Process -FilePath $exe -ArgumentList '-instance finderqa -startup' -WorkingDirectory $d -WindowStyle Hidden -PassThru
+          "EVERYTHING_PID=$($p.Id)" >> $env:GITHUB_ENV
+          Start-Sleep 25
+          for ($i = 0; $i -lt 6; $i++) {
+            cargo test --locked -p wacos-finder live_everything_search -- --ignored --nocapture
+            if (!$LASTEXITCODE) { exit 0 }
+            Get-Process -Id $p.Id | Select-Object Id,CPU,WorkingSet,MainWindowTitle
+            Start-Sleep 12
+          }
+          throw 'index unavailable'
+      - name: Indexed This PC completion
+        if: always()
+        run: cargo test --locked -p wacos-finder live_this_pc_search_finishes_after_indexed_match -- --ignored --nocapture
+      - name: Stop the temporary indexer
+        if: always()
+        run: |
+          if ($env:EVERYTHING_PID) {
+            Start-Process -FilePath "$env:RUNNER_TEMP/FinderLive/Everything.exe" -ArgumentList '-instance finderqa -exit' -WindowStyle Hidden -Wait
+          }
