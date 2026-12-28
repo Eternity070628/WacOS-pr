@@ -1,0 +1,89 @@
+name: Control - build 74 D3D11 WARP without restart
+on:
+  push:
+    branches: ['qa/b74-glass-control-1570-922e75d-v4']
+permissions:
+  contents: read
+env:
+  WACOS_EDICAO_UNICA: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [message]
+    runs-on: windows-2025
+    timeout-minutes: 22
+    defaults:
+      run:
+        working-directory: rust-teste
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Check tested revision
+        run: |
+          if ((git rev-parse 'HEAD^') -ne '922e75dba8423295394575136f552cab5b134ef6') { throw 'wrong candidate' }
+          if ((git rev-parse 'HEAD~2') -ne 'a3b23a4c0bf41bf5ab3d21323777216c496dc336') { throw 'wrong parent' }
+          git -c core.whitespace=cr-at-eol diff --check HEAD~2 HEAD^
+          if ($LASTEXITCODE) { throw 'whitespace' }
+          git diff --exit-code HEAD^ HEAD -- .
+      - name: Win32 restart with WARP
+        run: |
+          git restore --source=HEAD~2 -- shell/src/backdrop_rg.rs
+          if ($LASTEXITCODE) { throw 'missing base' }
+          git diff --exit-code HEAD~2 -- .
+          if ($LASTEXITCODE) { throw 'baseline mismatch' }
+          $path = 'shell/src/backdrop_rg.rs'
+          $s = Get-Content $path -Raw
+          $test = @'
+              #[cfg(test)]
+              #[test]
+              fn qa_1570_restart_message() {
+                  use comum::windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_WARP;
+                  unsafe {
+                      let _ = RoInitialize(RO_INIT_SINGLETHREADED);
+                      let mut dev = None;
+                      D3D11CreateDevice(None, D3D_DRIVER_TYPE_WARP, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut dev), None, None).unwrap();
+                      let _ = comum::gpu::compartilhar(dev.unwrap());
+                      eprintln!("WARP ready, WGC support: {:?}", GraphicsCaptureSession::IsSupported());
+                      shell::settings_foto(&[("liquid_glass","1"), ("vidro_real","1"), ("modo_leve","0"), ("reduzir_transparencia","0")]);
+                      assert!(current().real, "glass disabled in QA");
+                      let o = DispatcherQueueOptions { dwSize: std::mem::size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_NONE };
+                      st().dq = Some(CreateDispatcherQueueController(o).unwrap());
+                      st().comp = Some(Compositor::new().unwrap());
+                      let inst = GetModuleHandleW(None).unwrap();
+                      let wc = WNDCLASSW { lpfnWndProc: Some(crate::principal::qa_proc), hInstance: inst.into(), lpszClassName: w!("RestartTest1570"), ..Default::default() };
+                      assert_ne!(RegisterClassW(&wc), 0);
+                      let h = CreateWindowExW(WS_EX_TOOLWINDOW, w!("RestartTest1570"), w!("RestartTest1570"), WS_POPUP, 0,0,0,0,None,None,inst,None).unwrap();
+                      set_active(true);
+                      assert!(rg().ok && active() && rg().target.is_some());
+                      eprintln!("Build 74 control: no restart command");
+                      set_active(false);
+                      DestroyWindow(h).unwrap();
+                      eprintln!("control test window closed");
+                  }
+              }
+          
+          '@
+          $content = $s.Insert($s.LastIndexOf('}'), $test)
+          Set-Content -LiteralPath $path -Value $content -Encoding utf8NoBOM
+          $proc = @'
+          #[cfg(test)]
+          pub(crate) unsafe extern "system" fn qa_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+              if m == reg_msg("ShellReiniciarVidro") {
+                  return msg_proc(h, m, w, l);
+              }
+              DefWindowProcW(h, m, w, l)
+          }
+          '@
+          Add-Content -LiteralPath shell/src/principal.rs -Value $proc -Encoding utf8NoBOM
+          cargo test --locked -p wacos-shell qa_1570_restart_message -- --nocapture 2>&1 | Tee-Object -FilePath ../test.txt
+          if (!(Select-String -Path ../test.txt -SimpleMatch 'control test window closed')) { throw 'control not reached' }
+          if ($LASTEXITCODE -ne 0 -and !(Select-String -Path ../test.txt -SimpleMatch 'STATUS_ACCESS_VIOLATION')) { throw 'unexpected failure' }
+          exit 0
