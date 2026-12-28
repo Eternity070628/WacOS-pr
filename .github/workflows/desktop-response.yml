@@ -1,0 +1,84 @@
+name: Desktop responsiveness - explorer-icons
+on:
+  push:
+    branches: ['qa/b74-explorer-icons-b8b0087-v5']
+permissions:
+  contents: read
+env:
+  WACOS_EDICAO_UNICA: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [tests, release]
+    runs-on: windows-2025
+    timeout-minutes: 22
+    defaults:
+      run:
+        working-directory: rust-teste
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Check tested revision
+        run: |
+          if ((git rev-parse 'HEAD^') -ne 'b8b0087950e07b59694fd373ba708e30d22f7197') { throw 'wrong candidate' }
+          if ((git rev-parse 'HEAD~2') -ne 'a3b23a4c0bf41bf5ab3d21323777216c496dc336') { throw 'wrong parent' }
+          git -c core.whitespace=cr-at-eol diff --check HEAD~2 HEAD^
+          if ($LASTEXITCODE) { throw 'whitespace' }
+          git diff --exit-code HEAD^ HEAD -- .
+      - name: Reproduce baseline
+        if: matrix.check == 'tests'
+        run: |
+          $path = 'shell/src/mesa.rs'
+          $candidate = Get-Content -LiteralPath $path -Raw
+          git restore --source=HEAD~2 -- $path
+          if ($LASTEXITCODE) { throw 'missing baseline' }
+          $old = Get-Content -LiteralPath $path -Raw
+          $helpers = @'
+          fn hide_icon_list(l: HWND) -> bool {
+              unsafe {
+                  if !IsWindowVisible(l).as_bool() {
+                      return false;
+                  }
+                  let _ = SetPropW(l, PROP_ICONES, HANDLE(1 as _));
+                  let _ = ShowWindow(l, SW_HIDE);
+                  true
+              }
+          }
+          fn restore_marked_icon_window(w_: HWND) -> bool {
+              unsafe {
+                      if GetPropW(w_, PROP_ICONES).0.is_null() {
+                          return false;
+                      }
+                      let _ = RemovePropW(w_, PROP_ICONES);
+                      let _ = ShowWindow(w_, SW_SHOWNA);
+                  true
+              }
+          }
+          '@
+          $start = $candidate.LastIndexOf('#[cfg(test)]')
+          $before = $old + [Environment]::NewLine + $helpers + [Environment]::NewLine + $candidate.Substring($start)
+          Set-Content -LiteralPath $path -Value $before -Encoding utf8NoBOM -NoNewline
+          cargo test --locked -p wacos-shell desktop_icons_do_not_wait_for_explorer -- --nocapture 2>&1 | Tee-Object -FilePath ../before.txt
+          if ($LASTEXITCODE -ne 101 -or !(Select-String -Path ../before.txt -SimpleMatch 'blocked on Explorer queue')) { throw 'missing baseline failure' }
+          git restore --source=HEAD^ -- $path
+          git diff --exit-code HEAD^ -- .
+      - name: Test fixed package
+        if: matrix.check == 'tests'
+        run: |
+          cargo test --locked -p wacos-shell
+          if ($LASTEXITCODE) { throw 'suite failed' }
+          1..5 | ForEach-Object {
+            cargo test --locked -p wacos-shell desktop_icons_do_not_wait_for_explorer -- --nocapture
+            if ($LASTEXITCODE) { throw 'repeat failed' }
+          }
+      - name: Release build
+        if: matrix.check == 'release'
+        run: cargo build --locked --release -p wacos-shell
