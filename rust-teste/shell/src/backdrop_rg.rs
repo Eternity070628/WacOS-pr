@@ -150,6 +150,8 @@ pub mod rg {
     /// parte alterada não passa atrás de nenhuma peça não remonta nada
     static AREAS_SNAP: Mutex<Vec<RECT>> = Mutex::new(Vec::new());
     static ST_FRAME_BY: Mutex<Vec<(String, i32)>> = Mutex::new(Vec::new());
+    // Uma abertura de captura pode terminar depois de o dispositivo ser trocado.
+    static GERACAO_CAP: AtomicU64 = AtomicU64::new(0);
     static READY: Mutex<Vec<(isize, Option<Arc<WinCap>>)>> = Mutex::new(Vec::new());
 
     struct SendDev(IDirect3DDevice);
@@ -368,16 +370,56 @@ pub mod rg {
     }
     /// backdrop::restart (issue #140): as recusas guardadas saem junto, senão o vidro desistia de novo em 3 s
     pub fn reiniciar() {
-        gpu::reiniciar();
         let r = rg();
         log!("vidro real: reiniciado pelo usuário (estava {}{})", if r.active { "ligado" } else { "desligado" }, if r.sem_captura { ", desistido" } else { "" });
         r.sem_captura = false;
         r.cap_ja_funcionou = false;
-        r.cap_failed.clear();
         r.app_recusada = false;
-        if r.active {
-            set_active(false); // fecha todas as capturas; o reload abre de novo
+        r.sem_caps_at = 0;
+        r.vazio_at = 0;
+        // #1570: o reload precisa de uma tentativa nova, mesmo com a tela inválida
+        // depois de uma troca de monitor ou dentro dos 10 s de espera do init.
+        descartar_dispositivo();
+    }
+    #[cfg(test)]
+    #[test]
+    fn reiniciar_vidro_apos_falha_da_tela() {
+        // O estado do compositor pertence a uma única thread. Isole dos demais testes.
+        const FILHO: &str = "WACOS_TESTE_REINICIAR_VIDRO";
+        if std::env::var_os(FILHO).is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["reiniciar_vidro_apos_falha_da_tela", "--nocapture"])
+                .env(FILHO, "1")
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
         }
+
+        // conferir_tela perdeu a textura e init falhou, mas os timers continuaram ligados.
+        let r = rg();
+        r.active = true;
+        r.aquecendo = true;
+        r.ok = false;
+        r.tried = true;
+        r.last_try = tick();
+        r.sem_caps_at = 1;
+        r.vazio_at = 1;
+        r.pending.push(42);
+        READY.lock().unwrap().push((42, None));
+        reiniciar();
+        let r = rg();
+        assert!(!r.active && !r.aquecendo, "o reload pularia a inicialização");
+        assert!(!r.tried, "o clique ficaria preso na espera de 10 s");
+        assert_eq!((r.sem_caps_at, r.vazio_at), (0, 0));
+        assert!(r.pending.is_empty() && READY.lock().unwrap().is_empty());
+
+        // Também descarta o dispositivo marcado pronto e as recusas de captura.
+        r.ok = true;
+        r.sem_captura = true;
+        r.cap_failed.insert(42, tick());
+        reiniciar();
+        assert!(!rg().ok && !rg().sem_captura && rg().cap_failed.is_empty());
     }
     /// O erro é de dispositivo gráfico caído: D2DERR_RECREATE_TARGET (8899000C), DXGI_ERROR_DEVICE_REMOVED (887A0005),
     /// DXGI_ERROR_DEVICE_RESET (887A0007)
@@ -408,8 +450,34 @@ pub mod rg {
         let motivo = r.d3d.as_ref().and_then(|d| unsafe { d.GetDeviceRemovedReason() }.err()).map(|e| e.code().0 as u32).unwrap_or(0);
         log!("vidro real: dispositivo gráfico caído ({code:08X}, motivo {motivo:08X}); recriando");
         let (estava, aquecia) = (r.active, r.aquecendo);
-        set_active(false); // fecha as capturas (os pools são do dispositivo morto) e as peças voltam ao fosco
+        descartar_dispositivo();
+        if estava {
+            let r = rg();
+            r.aquecendo = aquecia; // ainda aquecendo: o poll chama o reload quando os quadros chegarem
+            set_active(true); // init() refaz o dispositivo; as peças passam para o vidro novo
+            if active() {
+                post_frame(0);
+            }
+        }
+    }
+
+    fn descartar_dispositivo() {
+        set_active(false); // fecha as capturas e devolve as peças ao fosco antes de soltar as superfícies
         gpu::reiniciar();
+        let prontas = {
+            let mut fila = READY.lock().unwrap();
+            GERACAO_CAP.fetch_add(1, Ordering::Relaxed);
+            std::mem::take(&mut *fila)
+        };
+        for (_, c) in prontas {
+            if let Some(c) = c {
+                c.close();
+            }
+        }
+        let r = rg();
+        r.pending.clear();
+        r.composed.clear();
+        r.last_dirty.clear();
         r.ok = false;
         r.tried = false;
         r.d3d = None;
@@ -440,15 +508,8 @@ pub mod rg {
             e.rg_gen = 0;
             e.ws_glass_cache.clear();
         }
-        if estava {
-            r.aquecendo = aquecia; // ainda aquecendo: o poll chama o reload quando os quadros chegarem
-            set_active(true); // init() refaz o dispositivo; as peças passam para o vidro novo
-            if r.active {
-                ALL_DIRTY.store(true, Ordering::SeqCst);
-                CAP_DIRTY.store(true, Ordering::SeqCst);
-                post_frame(0);
-            }
-        }
+        ALL_DIRTY.store(true, Ordering::SeqCst);
+        CAP_DIRTY.store(true, Ordering::SeqCst);
     }
     /// issue #522: logo depois de ligar o PC a captura às vezes ainda não responde, o vidro real desistia para a sessão
     /// inteira e ficava o fosco. Agora desiste por um tempo e tenta de novo (20, 40 e 60 s; depois fica o fosco)
@@ -1362,13 +1423,23 @@ pub mod rg {
             r.cap_failed.clear();
         }
         if !to_start.is_empty() {
+            let geracao = GERACAO_CAP.load(Ordering::Relaxed);
             std::thread::spawn(move || {
                 unsafe {
                     let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
                 }
                 for h in to_start {
                     let c = start_cap(HWND(h as *mut _));
-                    READY.lock().unwrap().push((h, c));
+                    let mut fila = READY.lock().unwrap();
+                    if geracao != GERACAO_CAP.load(Ordering::Relaxed) {
+                        drop(fila);
+                        if let Some(c) = c {
+                            c.close();
+                        }
+                        break;
+                    }
+                    fila.push((h, c));
+                    drop(fila);
                     post_frame(0);
                 }
                 unsafe { CoUninitialize() };
@@ -2079,7 +2150,9 @@ pub mod rg {
         if on && !init() {
             return;
         }
-        if !r.ok || on == r.active {
+        // conferir_tela pode ter falhado com as capturas e os timers ainda ativos.
+        // Só ligar exige init bem-sucedido; desligar sempre deve poder limpá-los.
+        if on == r.active {
             return;
         }
         r.active = on;
