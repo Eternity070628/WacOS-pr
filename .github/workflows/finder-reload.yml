@@ -1,0 +1,28 @@
+name: Finder cache reload on Build 74
+on:
+  push:
+    branches: ['qa/b74-finder-reload-202']
+permissions:
+  contents: read
+env:
+  WACOS_EDICAO_UNICA: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: rust-teste
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Verify baseline and exercise reload
+        run: |
+          if ((git rev-parse HEAD^) -ne 'a3b23a4c0bf41bf5ab3d21323777216c496dc336') { throw 'base' }
+          cargo test --locked -p wacos-finder index_reload_tests -- --nocapture

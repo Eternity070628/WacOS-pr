@@ -726,7 +726,9 @@ fn index_file() -> std::path::PathBuf {
     std::path::PathBuf::from(std::env::var("APPDATA").unwrap_or_default()).join("Shell\\indice.db")
 }
 fn load(ix: &mut Option<Arc<Ix>>) -> bool {
-    let f = index_file();
+    load_from(ix, &index_file())
+}
+fn load_from(ix: &mut Option<Arc<Ix>>, f: &std::path::Path) -> bool {
     let Ok(md) = std::fs::metadata(&f) else { return ix.is_some() };
     let mt = md.modified().unwrap_or(std::time::UNIX_EPOCH);
     if let Some(i) = ix {
@@ -1052,4 +1054,40 @@ pub fn recentes(fora_do_perfil: &[String], max: usize) -> Vec<String> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod index_reload_tests {
+    use super::*;
+
+    #[test]
+    fn incomplete_names_keep_the_last_good_index() {
+        let path = std::env::temp_dir().join(format!("wacos-index-{}-test.db", std::process::id()));
+        let snapshot = |len: u16| {
+            let mut bytes = b"INDX".to_vec();
+            bytes.extend(2u32.to_le_bytes());
+            bytes.extend(1u64.to_le_bytes());
+            bytes.extend(2u64.to_le_bytes());
+            bytes.extend(u32::MAX.to_le_bytes());
+            bytes.extend(0u32.to_le_bytes());
+            bytes.extend(len.to_le_bytes());
+            bytes.extend(1u16.to_le_bytes());
+            bytes.resize(24 + std::mem::size_of::<Node>(), 0);
+            bytes.extend([b'C', 0, b':', 0]);
+            bytes
+        };
+        std::fs::write(&path, snapshot(2)).unwrap();
+        let mut ix = None;
+        assert!(load_from(&mut ix, &path));
+        assert_eq!(path_of(ix.as_ref().unwrap(), 0), "C:");
+        Arc::get_mut(ix.as_mut().unwrap()).unwrap().loaded = std::time::UNIX_EPOCH;
+        let previous = ix.clone().unwrap();
+        std::fs::write(&path, snapshot(3)).unwrap();
+        let retained = load_from(&mut ix, &path);
+        let mut cold = None;
+        let accepted = load_from(&mut cold, &path);
+        std::fs::remove_file(path).unwrap();
+        assert!(retained && Arc::ptr_eq(&previous, ix.as_ref().unwrap()));
+        assert!(!accepted && cold.is_none());
+    }
 }
