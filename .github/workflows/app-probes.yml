@@ -1,0 +1,29 @@
+name: Build 74 import and alarm probes
+on:
+  push:
+    branches: ['qa/b74-app-import-repro-201']
+permissions:
+  contents: read
+env:
+  WACOS_EDICAO_UNICA: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+jobs:
+  reproduce:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Run regression probes on Build 74
+        working-directory: rust-teste
+        run: |
+          if ((git rev-parse HEAD^) -ne 'a3b23a4c0bf41bf5ab3d21323777216c496dc336') { throw 'wrong parent' }
+          git diff --exit-code HEAD^ -- .
+          if ($LASTEXITCODE) { throw 'source changed' }
+          foreach ($app in 'relogio','calendario','contatos') {
+            Get-Content "../$app-qa.rs" -Raw | Add-Content "apps/$app/src/main.rs" -Encoding utf8
+          }
+          cargo test --locked --no-fail-fast -p wacos-relogio -p wacos-contatos -p wacos-calendario -- --nocapture
