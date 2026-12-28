@@ -417,6 +417,10 @@ mod tests {
             PostQuitMessage(0);
             return LRESULT(0);
         }
+        if message == WM_USER && w.0 == IS_NTFS_DRIVE_INDEXED {
+            std::thread::sleep(Duration::from_millis(200));
+            return LRESULT(if l.0 == 2 { 1 } else { 0 });
+        }
         if message != WM_COPYDATA {
             return DefWindowProcW(hwnd, message, w, l);
         }
@@ -495,6 +499,10 @@ mod tests {
             });
 
             let window = HWND(receive_hwnd.recv_timeout(Duration::from_secs(5)).unwrap() as _);
+            let started = Instant::now();
+            let indexed = Everything(window).covers(r"C:\Windows");
+            println!("Build 74 indexed drive probe returned {indexed} after {:?}", started.elapsed());
+            assert!(indexed, "delayed indexed response was treated as unindexed");
             let start = Instant::now();
             let complete = Everything(window).search("invoice", &|| true, &mut |_| true);
             unsafe {

@@ -1,0 +1,26 @@
+name: Delayed status regression
+on:
+  push:
+    branches: ['qa/finder-coverage-probe-306']
+permissions:
+  contents: read
+env:
+  WACOS_EDICAO_UNICA: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+jobs:
+  full:
+    runs-on: windows-2022
+    timeout-minutes: 16
+    defaults:
+      run:
+        working-directory: rust-teste
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Test delayed drive status with the existing fake IPC provider
+        run: cargo test --locked -p wacos-finder bounded_receiver_distinguishes_empty_success_from_failure -- --nocapture
