@@ -1,0 +1,62 @@
+name: Build 74 follow-ups - Windows
+on:
+  push:
+    branches: ['qa/b74-regression-checks-204']
+permissions:
+  contents: read
+env:
+  WACOS_EDICAO_UNICA: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [tests, release]
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: rust-teste
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Check each isolated patch and combine with Git
+        run: |
+          if ((git rev-parse HEAD^) -ne 'a3b23a4c0bf41bf5ab3d21323777216c496dc336') { throw 'base' }
+          $revs = @('c431a4087a99a00017875779b8bae3fab63012ab')
+          git fetch --no-tags --depth=2 origin @revs
+          if ($LASTEXITCODE) { throw 'fetch' }
+          $crates = @('finder')
+          $idx = 0
+          foreach ($rev in $revs) {
+            if ((git rev-parse "$rev^") -ne 'a3b23a4c0bf41bf5ab3d21323777216c496dc336') { throw 'wrong parent' }
+            git diff --check HEAD^ $rev
+            if ($LASTEXITCODE) { throw 'whitespace' }
+            git restore --source=$rev -- apps
+            git diff --exit-code $rev -- .
+            if ($LASTEXITCODE) { throw 'mismatch' }
+            $app = $crates[$idx++]
+            Write-Host "Testing isolated $rev $app"
+            if ('${{ matrix.check }}' -eq 'tests') {
+              cargo test --locked -p "wacos-$app"
+            } else {
+              cargo build --locked --release -p "wacos-$app"
+            }
+            if ($LASTEXITCODE) { throw "failed $rev" }
+          }
+          git restore --source=HEAD^ -- apps
+          foreach ($rev in $revs) {
+            git cherry-pick --no-commit $rev
+            if ($LASTEXITCODE) { throw "merge $rev" }
+          }
+          git diff --cached --stat
+          git diff --cached --check
+      - name: Combined application tests
+        if: matrix.check == 'tests'
+        run: cargo test --locked -p wacos-finder
