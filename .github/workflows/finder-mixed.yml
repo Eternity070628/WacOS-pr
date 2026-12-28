@@ -1,0 +1,69 @@
+name: Finder real-volume and UI matrix
+on:
+  push:
+    branches: ['qa/finder-mixed-303']
+permissions:
+  contents: read
+env:
+  WACOS_EDICAO_UNICA: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+jobs:
+  full:
+    runs-on: windows-2022
+    timeout-minutes: 16
+    defaults:
+      run:
+        working-directory: rust-teste
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Start portable Everything on C only
+        run: |
+          if ((git rev-parse HEAD^) -ne 'a3b23a4c0bf41bf5ab3d21323777216c496dc336') { throw 'wrong parent' }
+          git diff --exit-code HEAD^ -- .
+          if ($LASTEXITCODE) { throw 'unexpected changes' }
+          $dir = Join-Path $env:RUNNER_TEMP 'IndexTest'
+          $zip = Join-Path $env:RUNNER_TEMP 'everything.zip'
+          Invoke-WebRequest 'https://www.voidtools.com/Everything-1.4.1.1032.x64.zip' -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ne '698df475ec44e638f66f1b6a32d28fea613cec78d3b6310e6abe53431eeb940c') { throw 'Unexpected archive' }
+          Expand-Archive -LiteralPath $zip -DestinationPath $dir
+          $marker = 'wfqa' + [guid]::NewGuid().ToString('N')
+          $folder = 'C:\!FinderSamples'
+          New-Item -ItemType Directory -Path $folder | Out-Null
+          $fixture = Join-Path $folder "$marker.txt"
+          $other = "D:\$marker.txt"
+          Set-Content -LiteralPath $fixture -Value 'indexed'
+          Set-Content -LiteralPath $other -Value 'not indexed'
+          "WACOS_FINDER_LIVE_FIXTURE=$fixture" >> $env:GITHUB_ENV
+          "WACOS_FINDER_LIVE_UNINDEXED_FIXTURE=$other" >> $env:GITHUB_ENV
+          $exe = Join-Path $dir 'Everything.exe'
+          Set-Content -LiteralPath (Join-Path $dir 'Everything.ini') -Encoding ascii -Value @('[Everything]','app_data=0','run_as_admin=0','show_in_tray=1','always_monitor_changes=1','auto_include_fixed_ntfs_volumes=0','auto_include_fixed_volumes=0','auto_remove_offline_ntfs_volumes=0','ntfs_volume_paths="C:"','ntfs_volume_guids=""','ntfs_volume_roots=""','ntfs_volume_includes=1','ntfs_volume_monitors=1','check_for_updates_on_startup=0','show_service_prompt=0')
+          $proc = Start-Process -FilePath $exe -WorkingDirectory $dir -ArgumentList '-startup' -WindowStyle Hidden -PassThru
+          "EVERYTHING_PID=$($proc.Id)" >> $env:GITHUB_ENV
+      - name: Build Finder tests and execute default suite
+        if: always()
+        run: cargo test --locked -p wacos-finder
+      - name: Run each live test in its own process
+        if: always()
+        run: |
+          $test = (Get-ChildItem target/debug -Recurse -Filter 'WacOSFinder-*.exe' | Select-Object -First 1).FullName
+          if (!$test) {throw 'missing test binary'}
+          $bad = @()
+          foreach ($case in @('everything::tests::live_everything_search','busca::tests::live_this_pc_search_finishes_after_indexed_match','reserve_shutdown_destroys_only_an_unclaimed_window','graficos::tests::recupera_na_mesma_janela')) {
+            Write-Host "Running $case"
+            $p = Start-Process -FilePath $test -ArgumentList "--ignored --exact $case --nocapture" -RedirectStandardOutput test.log -RedirectStandardError test.err -WindowStyle Hidden -PassThru
+            if (!$p.WaitForExit(45000)) { $p.Kill(); $bad += $case; continue }
+            Get-Content test.log
+            Get-Content test.err | Select-Object -Last 20
+            if ($p.ExitCode -ne 0 -or !(Select-String -Path test.log -Pattern 'test result: ok. 1 passed')) { $bad += $case }
+          }
+          if ($bad.Count) { throw "Failures: $bad" }
+      - name: Finalize temporary index
+        if: always()
+        run: |
+          if ($env:EVERYTHING_PID) { Start-Process -FilePath "$env:RUNNER_TEMP/IndexTest/Everything.exe" -ArgumentList '-exit' -WindowStyle Hidden -Wait }
