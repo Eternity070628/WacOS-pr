@@ -2,11 +2,13 @@
 //! Os dicionários são os mesmos idioma_<código>.inc do C++, convertidos pelo build.rs.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::OnceLock;
 
 use windows::Win32::Foundation::SYSTEMTIME;
 use windows::Win32::Globalization::*;
 
-use crate::{pc, wz, Global};
+use crate::{pc, wz};
 
 mod gen {
     include!(concat!(env!("OUT_DIR"), "/idioma_gen.rs"));
@@ -56,9 +58,11 @@ pub const INFO: [Info; COUNT] = [
 ];
 pub const MENU_ORDER: [usize; COUNT] = [EN, PT, ES, FR, DE, IT, PL, SK, RU, TR, VI, AR, JA, KO, ZH, ZHTW];
 
-static LANG: Global<Option<usize>> = Global::new(None);
-static DICTS: Global<[Option<HashMap<&'static str, &'static str>>; COUNT]> =
-    Global::new([None, None, None, None, None, None, None, None, None, None, None, None, None, None, None, None]);
+// A barra, a preparação de fontes e os leitores em segundo plano também
+// traduzem. Depois de publicado, um dicionário nunca mais é modificado.
+static LANG: AtomicUsize = AtomicUsize::new(COUNT);
+type Dicionario = HashMap<&'static str, &'static str>;
+static DICTS: [OnceLock<Dicionario>; COUNT] = [const { OnceLock::new() }; COUNT];
 
 pub fn from_code(c: &str) -> usize {
     let c = c.to_lowercase().replace('_', "-");
@@ -90,7 +94,16 @@ fn read_file() -> usize {
 }
 
 pub fn current() -> usize {
-    *LANG.get().get_or_insert_with(read_file)
+    let l = LANG.load(Ordering::Relaxed);
+    if l < COUNT {
+        return l;
+    }
+    // Um set() durante a leitura (por exemplo --idioma) tem precedência.
+    let l = read_file();
+    match LANG.compare_exchange(COUNT, l, Ordering::Relaxed, Ordering::Relaxed) {
+        Ok(_) => l,
+        Err(atual) => atual,
+    }
 }
 pub fn code() -> &'static str {
     INFO[current()].code
@@ -109,10 +122,10 @@ pub fn rtl() -> bool {
     current() == AR
 }
 pub fn set(l: usize) {
-    *LANG.get() = Some(if l < COUNT { l } else { EN });
+    LANG.store(if l < COUNT { l } else { EN }, Ordering::Relaxed);
 }
 pub fn reload() {
-    *LANG.get() = None;
+    set(read_file());
 }
 
 fn tabela(l: usize) -> Option<&'static [(&'static str, &'static str)]> {
@@ -146,35 +159,30 @@ fn focus_menu_visibility_has_translations_in_english_and_chinese() {
 
 pub fn map_for(l: usize) -> Option<&'static HashMap<&'static str, &'static str>> {
     let t = tabela(l)?;
-    let d = &mut DICTS.get()[l];
-    Some(d.get_or_insert_with(|| t.iter().copied().collect()))
+    Some(DICTS[l].get_or_init(|| t.iter().copied().collect()))
 }
 
 /// pt -> idioma escolhido; sem tradução: inglês; sem inglês: None
 pub fn lookup(pt_txt: &str) -> Option<&'static str> {
-    let l = current();
+    lookup_in(current(), pt_txt)
+}
+
+fn lookup_in(l: usize, s: &str) -> Option<&'static str> {
     if l == PT {
         return None;
     }
-    if let Some(m) = map_for(l) {
-        if let Some(v) = m.get(pt_txt) {
-            return Some(v);
-        }
-    }
-    if l != EN {
-        if let Some(v) = map_for(EN).and_then(|m| m.get(pt_txt)) {
-            return Some(v);
-        }
-    }
-    None
+    let traduzir = |i| map_for(i)?.get(s).copied();
+    traduzir(l).or_else(|| if l == EN { None } else { traduzir(EN) })
+}
+
+/// Rótulos usados em medidas e pinturas não precisam de uma cópia por quadro.
+pub fn tr_ref(pt_txt: &str) -> &str {
+    lookup(pt_txt).unwrap_or(pt_txt)
 }
 
 /// Tr(L"...")
 pub fn tr(pt_txt: &str) -> String {
-    if pt() {
-        return pt_txt.to_string();
-    }
-    lookup(pt_txt).map(str::to_string).unwrap_or_else(|| pt_txt.to_string())
+    tr_ref(pt_txt).to_owned()
 }
 
 /// TrPick(pt, en)
@@ -332,18 +340,33 @@ mod testes {
     #[test]
     fn dicionarios_carregam() {
         assert!(gen::T_EN.len() > 1500, "en tem {}", gen::T_EN.len());
-        set(EN);
-        assert_eq!(tr("Cancelar"), "Cancel");
-        assert_eq!(tr("texto que não existe"), "texto que não existe");
-        set(FR);
-        assert_ne!(tr("Cancelar"), "Cancelar");
-        set(PT);
-        assert_eq!(tr("Cancelar"), "Cancelar");
+        assert_eq!(lookup_in(EN, "Cancelar"), Some("Cancel"));
+        assert_eq!(lookup_in(EN, "texto que não existe"), None);
+        assert_ne!(lookup_in(FR, "Cancelar").unwrap(), "Cancelar");
+        assert_eq!(lookup_in(PT, "Cancelar"), None);
         assert_eq!(from_code("zh-TW"), ZHTW);
         assert_eq!(from_code("zh-Hant"), ZHTW);
         assert_eq!(from_code("zh-CN"), ZH);
         assert_eq!(from_code("zh"), ZH);
-        set(ZHTW);
-        assert_eq!(tr("Cancelar"), "取消");
+        assert_eq!(lookup_in(ZHTW, "Cancelar"), Some("取消"));
+        let own = String::from("texto que não existe");
+        assert!(std::ptr::eq(tr_ref(&own), own.as_str()));
+        assert_eq!(tr(&own), own);
+    }
+
+    #[test]
+    fn leitores_concorrentes_compartilham_um_dicionario_por_idioma() {
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| {
+                    for l in [ZH, ZHTW, FR, AR, EN, KO, JA] {
+                        let m = map_for(l).unwrap();
+                        assert!(std::ptr::eq(m, map_for(l).unwrap()));
+                        assert_eq!(lookup_in(l, "Cancelar"), m.get("Cancelar").copied());
+                    }
+                    assert!(map_for(COUNT).is_none());
+                });
+            }
+        });
     }
 }

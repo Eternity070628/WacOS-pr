@@ -3,16 +3,15 @@
 use windows::core::{Interface, PCWSTR};
 use windows::Win32::Graphics::DirectWrite::*;
 
-use crate::{pc, wz, Global};
+use crate::{idioma, pc, wz};
+use std::cell::RefCell;
+use std::collections::{HashMap, VecDeque};
 
-static FALLBACK: Global<Option<Option<IDWriteFontFallback>>> = Global::new(None);
-
-fn prefs() -> (String, String) {
-    let m = crate::ajustes::ler_padrao();
-    // código inteiro (não só 2 letras): zh-tw precisa se distinguir do zh (simplificado) na fonte
-    let lang: String = m.get("idioma").map(|s| s.to_lowercase().replace('_', "-")).unwrap_or_default();
-    let font = m.get("fonte_cjk").cloned().unwrap_or_default();
-    (lang, font)
+thread_local! {
+    static FALLBACK: RefCell<Option<(IDWriteFactory, usize, Option<IDWriteFontFallback>)>> = const { RefCell::new(None) };
+    static METRICAS: RefCell<VecDeque<Metricas>> = const { RefCell::new(VecDeque::new()) };
+    static ICONES: RefCell<Option<Icones>> = const { RefCell::new(None) };
+    static PARAGRAFOS: RefCell<VecDeque<IDWriteTextFormat>> = const { RefCell::new(VecDeque::new()) };
 }
 
 fn han_ranges() -> [(u32, u32); 12] {
@@ -30,16 +29,16 @@ fn cjk_fallback_covers_rare_names_and_leaves_latin_alone() {
     assert!("AZ9あ한🙂".chars().all(|c| !mapped(c)));
 }
 
-unsafe fn criar(f: &IDWriteFactory) -> Option<IDWriteFontFallback> {
+unsafe fn criar(f: &IDWriteFactory, lang: usize) -> Option<IDWriteFontFallback> {
     let f2: IDWriteFactory2 = f.cast().ok()?;
     let b = f2.CreateFontFallbackBuilder().ok()?;
-    let (lang, font) = prefs();
-    let zhtw = lang.starts_with("zh-tw") || lang.starts_with("zh-hk") || lang.starts_with("zh-mo") || lang.starts_with("zh-hant");
-    let (ko, ja, zh) = (lang.starts_with("ko"), lang.starts_with("ja"), lang.starts_with("zh") && !zhtw);
+    static FONTE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let font = FONTE.get_or_init(|| crate::ajustes::ler_padrao().remove("fonte_cjk").unwrap_or_default());
+    let (ko, ja, zh, zhtw) = (lang == idioma::KO, lang == idioma::JA, lang == idioma::ZH, lang == idioma::ZHTW);
     let chain = |v: &[&str], mine: bool| -> Vec<Vec<u16>> {
         let mut out: Vec<Vec<u16>> = Vec::new();
         if mine && !font.is_empty() {
-            out.push(wz(&font));
+            out.push(wz(font));
         }
         out.extend(v.iter().map(|s| wz(s)));
         out
@@ -73,40 +72,75 @@ unsafe fn criar(f: &IDWriteFactory) -> Option<IDWriteFontFallback> {
     b.CreateFontFallback().ok()
 }
 
+fn reserva_para(f: &IDWriteFactory, lang: usize) -> Option<IDWriteFontFallback> {
+    FALLBACK.with(|cache| {
+        if let Some((factory, l, fb)) = &*cache.borrow() {
+            if factory == f && *l == lang {
+                return fb.clone();
+            }
+        }
+        let fb = unsafe { criar(f, lang) };
+        cache.replace(Some((f.clone(), lang, fb.clone())));
+        fb
+    })
+}
+
 pub fn reserva(f: &IDWriteFactory) -> Option<IDWriteFontFallback> {
-    unsafe { FALLBACK.get().get_or_insert_with(|| criar(f)).clone() }
+    reserva_para(f, idioma::current())
+}
+
+fn aplicar(f: &IDWriteFactory, tf: &IDWriteTextFormat, lang: usize) {
+    if let Some(fb) = reserva_para(f, lang) {
+        if let Ok(t1) = tf.cast::<IDWriteTextFormat1>() {
+            unsafe { let _ = t1.SetFontFallback(&fb); }
+        }
+    }
 }
 
 pub fn apply(f: &IDWriteFactory, tf: &IDWriteTextFormat) {
-    unsafe {
-        let fb = FALLBACK.get().get_or_insert_with(|| criar(f));
-        if let Some(fb) = fb {
-            if let Ok(t1) = tf.cast::<IDWriteTextFormat1>() {
-                let _ = t1.SetFontFallback(&*fb);
-            }
-        }
+    aplicar(f, tf, idioma::current());
+}
+
+struct Metricas {
+    colecao: IDWriteFontCollection,
+    familia: String,
+    peso: DWRITE_FONT_WEIGHT,
+    estilo: DWRITE_FONT_STYLE,
+    valor: DWRITE_FONT_METRICS,
+}
+
+// Unidades do desenho da fonte, independentes do tamanho pedido.
+unsafe fn metricas(tf: &IDWriteTextFormat, family: &str, weight: DWRITE_FONT_WEIGHT, style: DWRITE_FONT_STYLE) -> Option<DWRITE_FONT_METRICS> {
+    let col = tf.GetFontCollection().ok()?;
+    if let Some(m) = METRICAS.with(|c| c.borrow().iter().find(|m| {
+        m.colecao == col && m.familia == family && m.peso == weight && m.estilo == style
+    }).map(|m| m.valor)) {
+        return Some(m);
     }
+    let (mut idx, mut existe) = (0u32, windows::Win32::Foundation::BOOL(0));
+    col.FindFamilyName(pc(&wz(family)), &mut idx, &mut existe).ok()?;
+    if !existe.as_bool() {
+        return None;
+    }
+    let ff = col.GetFontFamily(idx).ok()?;
+    let font = ff.GetFirstMatchingFont(weight, DWRITE_FONT_STRETCH_NORMAL, style).ok()?;
+    let mut m = DWRITE_FONT_METRICS::default();
+    font.GetMetrics(&mut m);
+    METRICAS.with(|cache| {
+        let mut c = cache.borrow_mut();
+        if c.len() == 32 {
+            c.pop_front();
+        }
+        c.push_back(Metricas { colecao: col, familia: family.into(), peso: weight, estilo: style, valor: m });
+    });
+    Some(m)
 }
 
 /// Issue #257: cada linha pegava a altura e a linha de base da fonte que desenha o texto (Hiragino/PingFang sobem mais
 /// e têm espaço entre linhas que o SF não tem: a 13 px o japonês ficava ~2 px mais baixo que o latim ao lado). Nos
 /// idiomas CJK, a altura e a linha de base de todo formato vêm da fonte do próprio formato. Nos outros, como antes.
 unsafe fn uniforme(tf: &IDWriteTextFormat, family: &str, weight: DWRITE_FONT_WEIGHT, style: DWRITE_FONT_STYLE, size: f32) {
-    static LANG: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    let lang = LANG.get_or_init(|| prefs().0);
-    if !lang.starts_with("ko") && !lang.starts_with("ja") && !lang.starts_with("zh") {
-        return;
-    }
-    let Ok(col) = tf.GetFontCollection() else { return };
-    let fam = wz(family);
-    let (mut idx, mut existe) = (0u32, windows::Win32::Foundation::BOOL(0));
-    if col.FindFamilyName(pc(&fam), &mut idx, &mut existe).is_err() || !existe.as_bool() {
-        return;
-    }
-    let Ok(ff) = col.GetFontFamily(idx) else { return };
-    let Ok(font) = ff.GetFirstMatchingFont(weight, DWRITE_FONT_STRETCH_NORMAL, style) else { return };
-    let mut m = DWRITE_FONT_METRICS::default();
-    font.GetMetrics(&mut m);
+    let Some(m) = metricas(tf, family, weight, style) else { return };
     if m.designUnitsPerEm == 0 {
         return;
     }
@@ -119,13 +153,14 @@ unsafe fn uniforme(tf: &IDWriteTextFormat, family: &str, weight: DWRITE_FONT_WEI
 /// telas não é espelhado: o texto fica no mesmo lugar (alinhamento padrão "fim" = esquerda em RTL, e o alinhar() troca
 /// início <-> fim), só a frase dentro dele corre da direita para a esquerda.
 pub fn format(f: &IDWriteFactory, family: &str, weight: DWRITE_FONT_WEIGHT, style: DWRITE_FONT_STYLE, size: f32, locale: &str) -> Option<IDWriteTextFormat> {
-    format_dir(f, family, weight, style, size, locale, crate::idioma::rtl())
+    format_dir(f, family, weight, style, size, locale, idioma::current(), true)
 }
 /// o mesmo, sempre da esquerda para a direita (conteúdo que o usuário digita: Terminal, editor do Notas, TextEdit)
 pub fn format_ltr(f: &IDWriteFactory, family: &str, weight: DWRITE_FONT_WEIGHT, style: DWRITE_FONT_STYLE, size: f32, locale: &str) -> Option<IDWriteTextFormat> {
-    format_dir(f, family, weight, style, size, locale, false)
+    format_dir(f, family, weight, style, size, locale, idioma::current(), false)
 }
-fn format_dir(f: &IDWriteFactory, family: &str, weight: DWRITE_FONT_WEIGHT, style: DWRITE_FONT_STYLE, size: f32, locale: &str, rtl: bool) -> Option<IDWriteTextFormat> {
+fn format_dir(f: &IDWriteFactory, family: &str, weight: DWRITE_FONT_WEIGHT, style: DWRITE_FONT_STYLE, size: f32, locale: &str, lang: usize, bidi: bool) -> Option<IDWriteTextFormat> {
+    let rtl = bidi && lang == idioma::AR;
     // System 1: a ChicagoFLF vem da coleção própria (não está instalada); ela só tem o peso normal (que já é o traço
     // grosso da fonte de 1984): o negrito sintético engrossava demais. Sem o arquivo, a reserva
     let s1 = family == crate::tema::FONTE_SYSTEM1;
@@ -134,12 +169,14 @@ fn format_dir(f: &IDWriteFactory, family: &str, weight: DWRITE_FONT_WEIGHT, styl
     let weight = if s1 && colecao.is_some() { DWRITE_FONT_WEIGHT_NORMAL } else { weight };
     let fam = wz(family);
     // árabe: o locale do formato também, para a escolha de glifos e o fallback (a SF Pro não tem árabe: Segoe UI)
-    let locale = if rtl && (locale.is_empty() || locale.eq_ignore_ascii_case("pt-br")) { crate::idioma::locale() } else { locale };
+    let locale = if rtl && (locale.is_empty() || locale.eq_ignore_ascii_case("pt-br")) { idioma::INFO[lang].locale } else { locale };
     let loc = wz(locale);
     unsafe {
         let tf = f.CreateTextFormat(pc(&fam), colecao.as_ref(), weight, style, DWRITE_FONT_STRETCH_NORMAL, size, pc(&loc)).ok()?;
-        apply(f, &tf);
-        uniforme(&tf, family, weight, style, size);
+        aplicar(f, &tf, lang);
+        if matches!(lang, idioma::KO | idioma::JA | idioma::ZH | idioma::ZHTW) {
+            uniforme(&tf, family, weight, style, size);
+        }
         if rtl {
             let _ = tf.SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT);
             let _ = tf.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING); // o "início" visual de antes (esquerda)
@@ -169,11 +206,11 @@ pub fn alinhar<T: Interface>(f: &T, a: DWRITE_TEXT_ALIGNMENT) -> windows::core::
     }
 }
 
-/// Formatos em que o código pediu quebra de linha (parágrafos), pelo endereço do objeto COM. O DirectWrite já quebra
-/// por padrão, então só a chamada explícita (quebrar) diz que o texto é um parágrafo e não um rótulo de uma linha.
-static PARAGRAFOS: Global<Option<std::collections::HashSet<usize>>> = Global::new(None);
+// O padrão do DirectWrite já é WRAP. Só a chamada explícita distingue
+// parágrafos de rótulos. Uma referência mantém a identidade COM válida:
+// endereços guardados depois do Release podiam marcar um novo rótulo.
 fn e_paragrafo(tf: &IDWriteTextFormat) -> bool {
-    PARAGRAFOS.get().as_ref().is_some_and(|s| s.contains(&(tf.as_raw() as usize)))
+    PARAGRAFOS.with(|p| p.borrow().contains(tf))
 }
 /// SetWordWrapping que, num formato RTL (árabe), deixa os parágrafos alinhados à direita, como um texto árabe corrido.
 /// Formatos da esquerda para a direita: igual ao SetWordWrapping. Aceita IDWriteTextFormat e IDWriteTextLayout.
@@ -182,29 +219,44 @@ pub fn quebrar<T: Interface>(f: &T, w: DWRITE_WORD_WRAPPING) -> windows::core::R
     unsafe {
         tf.SetWordWrapping(w)?;
         if tf.GetReadingDirection() == DWRITE_READING_DIRECTION_RIGHT_TO_LEFT {
-            let k = tf.as_raw() as usize;
-            let s = PARAGRAFOS.get().get_or_insert_with(Default::default);
-            if w == DWRITE_WORD_WRAPPING_NO_WRAP {
-                s.remove(&k);
-            } else {
-                s.insert(k);
-                if tf.GetTextAlignment() == DWRITE_TEXT_ALIGNMENT_TRAILING {
-                    let _ = tf.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+            PARAGRAFOS.with(|p| {
+                let mut p = p.borrow_mut();
+                if let Some(i) = p.iter().position(|t| t == &tf) {
+                    p.remove(i);
                 }
+                if w != DWRITE_WORD_WRAPPING_NO_WRAP {
+                    if p.len() == 64 {
+                        p.pop_front();
+                    }
+                    p.push_back(tf.clone());
+                }
+            });
+            if w != DWRITE_WORD_WRAPPING_NO_WRAP && tf.GetTextAlignment() == DWRITE_TEXT_ALIGNMENT_TRAILING {
+                let _ = tf.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
             }
         }
         Ok(())
     }
 }
 
-/// Discord (paralax.y): no Windows 10 não existe a Segoe Fluent Icons; os menus pediam por ela e cada ícone virava um
-/// quadrado. A família de ícones que existe nesta máquina: a Fluent (Windows 11) ou a MDL2 Assets (Windows 10)
+struct Icones {
+    factory: IDWriteFactory,
+    familia: &'static str,
+    glifos: HashMap<u16, bool>,
+}
+
+/// No Windows 10 pode não existir Segoe Fluent Icons.
 pub fn icon_family(f: &IDWriteFactory) -> &'static str {
-    if tem_familia(f, "Segoe Fluent Icons") {
-        "Segoe Fluent Icons"
-    } else {
-        "Segoe MDL2 Assets"
-    }
+    ICONES.with(|cache| {
+        if let Some(c) = &*cache.borrow() {
+            if c.factory == *f {
+                return c.familia;
+            }
+        }
+        let familia = if tem_familia(f, "Segoe Fluent Icons") { "Segoe Fluent Icons" } else { "Segoe MDL2 Assets" };
+        cache.replace(Some(Icones { factory: f.clone(), familia, glifos: HashMap::new() }));
+        familia
+    })
 }
 fn tem_familia(f: &IDWriteFactory, nome: &str) -> bool {
     unsafe {
@@ -221,12 +273,10 @@ fn tem_familia(f: &IDWriteFactory, nome: &str) -> bool {
 /// o glifo existe na família de ícones desta máquina? A MDL2 Assets não tem parte dos símbolos da Fluent: sem ele o
 /// item fica sem ícone em vez de mostrar um quadrado. Guarda a resposta por glifo
 pub fn icon_glyph_ok(f: &IDWriteFactory, ch: u16) -> bool {
-    static CACHE: Global<Option<std::collections::HashMap<u16, bool>>> = Global::new(None);
-    let m = CACHE.get().get_or_insert_with(Default::default);
-    if let Some(&r) = m.get(&ch) {
+    let fam = icon_family(f);
+    if let Some(r) = ICONES.with(|c| c.borrow().as_ref()?.glifos.get(&ch).copied()) {
         return r;
     }
-    let fam = icon_family(f);
     let r = unsafe {
         (|| -> Option<bool> {
             let mut c: Option<IDWriteFontCollection> = None;
@@ -242,6 +292,68 @@ pub fn icon_glyph_ok(f: &IDWriteFactory, ch: u16) -> bool {
         })()
         .unwrap_or(true)
     };
-    m.insert(ch, r);
+    ICONES.with(|c| {
+        if let Some(i) = c.borrow_mut().as_mut().filter(|i| i.factory == *f) {
+            if i.glifos.len() == 512 {
+                i.glifos.clear();
+            }
+            i.glifos.insert(ch, r);
+        }
+    });
     r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn factory() -> IDWriteFactory {
+        unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED).unwrap() }
+    }
+
+    fn formato(dw: &IDWriteFactory, lang: usize, bidi: bool) -> IDWriteTextFormat {
+        format_dir(dw, "Segoe UI", DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, 14.0, "", lang, bidi).unwrap()
+    }
+
+    #[test]
+    fn fontes_seguem_fabrica_e_idioma_sem_reabrir_o_aplicativo() {
+        let dw = factory();
+        let cn = reserva_para(&dw, idioma::ZH).unwrap();
+        assert_eq!(reserva_para(&dw, idioma::ZH).unwrap(), cn);
+        let tw = reserva_para(&dw, idioma::ZHTW).unwrap();
+        assert_ne!(tw, cn);
+        let outra = factory();
+        assert_ne!(reserva_para(&outra, idioma::ZHTW).unwrap(), tw);
+        for lang in [idioma::JA, idioma::EN, idioma::KO, idioma::ZH, idioma::ZHTW, idioma::FR] {
+            let tf = formato(&dw, lang, true);
+            let (mut metodo, mut altura, mut base) = (DWRITE_LINE_SPACING_METHOD_DEFAULT, 0.0, 0.0);
+            unsafe { tf.GetLineSpacing(&mut metodo, &mut altura, &mut base).unwrap() };
+            let cjk = matches!(lang, idioma::JA | idioma::KO | idioma::ZH | idioma::ZHTW);
+            assert_eq!(metodo == DWRITE_LINE_SPACING_METHOD_UNIFORM, cjk);
+            if cjk {
+                assert!(altura > base && base > 0.0);
+            }
+        }
+    }
+
+    #[test]
+    fn paragrafos_rtl_nao_alteram_rotulos_ou_editores_ltr() {
+        let dw = factory();
+        let tf = formato(&dw, idioma::AR, true);
+        quebrar(&tf, DWRITE_WORD_WRAPPING_WRAP).unwrap();
+        alinhar(&tf, DWRITE_TEXT_ALIGNMENT_LEADING).unwrap();
+        assert_eq!(unsafe { tf.GetTextAlignment() }, DWRITE_TEXT_ALIGNMENT_LEADING);
+        quebrar(&tf, DWRITE_WORD_WRAPPING_NO_WRAP).unwrap();
+        alinhar(&tf, DWRITE_TEXT_ALIGNMENT_LEADING).unwrap();
+        assert_eq!(unsafe { tf.GetTextAlignment() }, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        let editor = formato(&dw, idioma::AR, false);
+        assert_eq!(unsafe { editor.GetReadingDirection() }, DWRITE_READING_DIRECTION_LEFT_TO_RIGHT);
+        for _ in 0..128 {
+            let p = formato(&dw, idioma::AR, true);
+            quebrar(&p, DWRITE_WORD_WRAPPING_WRAP).unwrap();
+            let label = formato(&dw, idioma::AR, true);
+            assert!(!e_paragrafo(&label));
+        }
+        PARAGRAFOS.with(|p| assert!(p.borrow().len() <= 64));
+    }
 }

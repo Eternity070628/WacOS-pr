@@ -986,7 +986,7 @@ pub fn select_side_id(id: &str) {
 /// todo texto das páginas passa por aqui: o idioma (Geral > Idioma) se aplica no desenho
 pub fn text(c: &Ctx, s: &str, r: RectF, tf: &IDWriteTextFormat, cor: Cor) {
     anota_sem_traducao(s);
-    text_raw(c, &tr(s), r, tf, cor);
+    text_raw(c, tr_ref(s), r, tf, cor);
 }
 /// --foto ... --textos-faltando=<arquivo>: guarda os textos desenhados que não têm tradução na língua da foto (os que já
 /// chegam traduzidos, números e nomes ficam de fora)
@@ -1024,7 +1024,7 @@ pub fn body_font() -> IDWriteTextFormat {
     a().f.body.clone()
 }
 pub fn text_width(s: &str, tf: &IDWriteTextFormat) -> f32 {
-    text_width_literal(&tr(s), tf)
+    text_width_literal(tr_ref(s), tf)
 }
 pub fn text_width_literal(s: &str, tf: &IDWriteTextFormat) -> f32 {
     if s.is_empty() {
@@ -1064,7 +1064,7 @@ fn text_height_impl(s: &str, tf: &IDWriteTextFormat, width: f32, literal: bool) 
         return v;
     }
     let v = unsafe {
-        let texto = if literal { w(s) } else { w(&tr(s)) };
+        let texto = w(if literal { s } else { tr_ref(s) });
         let Ok(l) = dw().CreateTextLayout(&texto, tf, w_clamped, 4000.0) else { return 0.0 };
         let _ = l.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
         let mut m = DWRITE_TEXT_METRICS::default();

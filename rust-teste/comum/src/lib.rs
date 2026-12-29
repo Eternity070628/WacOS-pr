@@ -72,7 +72,7 @@ pub mod weather_sky;
 pub mod wifi;
 
 pub use cfmt::Arg;
-pub use idioma::{tr, tr_pick};
+pub use idioma::{tr, tr_pick, tr_ref};
 pub use util::*;
 
 use std::cell::UnsafeCell;

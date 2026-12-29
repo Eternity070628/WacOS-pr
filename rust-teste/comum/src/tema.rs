@@ -130,7 +130,7 @@ pub const FONTE_SYSTEM1: &str = "ChicagoFLF";
 pub const FONTE_SYSTEM1_RESERVA: &str = "Tahoma";
 
 thread_local! {
-    static COLECAO_S1: std::cell::RefCell<Option<(usize, Option<windows::Win32::Graphics::DirectWrite::IDWriteFontCollection>)>> = const { std::cell::RefCell::new(None) };
+    static COLECAO_S1: std::cell::RefCell<Option<(windows::Win32::Graphics::DirectWrite::IDWriteFactory, Option<windows::Win32::Graphics::DirectWrite::IDWriteFontCollection>)>> = const { std::cell::RefCell::new(None) };
 }
 /// a coleção privada com a ChicagoFLF (uma por fábrica do DirectWrite; None se o arquivo não existe ou não abriu)
 pub fn colecao_system1(f: &windows::Win32::Graphics::DirectWrite::IDWriteFactory) -> Option<windows::Win32::Graphics::DirectWrite::IDWriteFontCollection> {
@@ -138,9 +138,8 @@ pub fn colecao_system1(f: &windows::Win32::Graphics::DirectWrite::IDWriteFactory
     use windows::Win32::Graphics::DirectWrite::*;
     COLECAO_S1.with(|c| {
         let mut c = c.borrow_mut();
-        let chave = f.as_raw() as usize;
         if let Some((k, col)) = c.as_ref() {
-            if *k == chave {
+            if k == f {
                 return col.clone();
             }
         }
@@ -159,7 +158,7 @@ pub fn colecao_system1(f: &windows::Win32::Graphics::DirectWrite::IDWriteFactory
                 f5.CreateFontCollectionFromFontSet(&conj).ok()?.cast().ok()
             }
         })();
-        *c = Some((chave, col.clone()));
+        *c = Some((f.clone(), col.clone()));
         col
     })
 }
