@@ -1388,6 +1388,10 @@ fn mon_pedir(i: usize, v: f32) {
     });
 }
 fn read_fast_agora() {
+    if crate::foto::exemplo() {
+        with_st(estado_exemplo);
+        return;
+    }
     let s = ssid();
     let (mut vol, mut mute) = (0.0, false);
     if let Some(v) = endpoint() {
@@ -5509,19 +5513,35 @@ pub fn toggle() {
     }
     ui::frame_clock(cs.wnd, WM_CC_FRAME, true);
 }
+fn estado_exemplo(st: &mut State) {
+    st.ssid = crate::foto::REDE_EXEMPLO.into();
+    st.radio = [1, 1];
+    st.airdrop = 1;
+    st.volume = crate::foto::VOLUME_EXEMPLO;
+    st.mute = false;
+    st.bright = 0.72;
+    st.focus = false;
+}
+
+#[test]
+fn example_status_replaces_live_controls() {
+    let mut st = State { ssid: "actual".into(), mute: true, focus: true, bright: -1.0, ..Default::default() };
+    estado_exemplo(&mut st);
+    assert_eq!(st.ssid, crate::foto::REDE_EXEMPLO);
+    assert_eq!(st.radio, [1, 1]);
+    assert_eq!(st.volume, crate::foto::VOLUME_EXEMPLO);
+    assert!(!st.mute && !st.focus && st.bright > 0.0);
+}
+
 /// modo foto: a Central aberta (como no PC: embaixo do ícone da barra, à direita) na tela da foto; `detalhe` abre um
 /// módulo expandido (wifi, bluetooth, foco, tela, som); `editando` mostra o Editar Controles
 pub fn foto(tela_w: f32, detalhe: Option<&str>, editando: bool) {
     let cs = c();
     formats();
     let k = ui::foto_scale();
-    // leituras na hora (só leitura: nada muda no PC)
-    let _ = std::panic::catch_unwind(|| load_radios(0));
-    read_fast_agora();
-    // a mídia numa thread própria, com prazo: o .get() das chamadas assíncronas do GSMTC nesta thread (STA, sem
-    // laço de mensagens no modo foto) podia esperar para sempre e a foto não saía
+    // Escolher a fonte antes de consultar o sistema. WlanQueryInterface pode
+    // ficar esperando uma permissão mesmo que se descarte o resultado.
     if crate::foto::exemplo() {
-        // --exemplo: uma faixa e uma rede de exemplo (nada do que toca no PC nem o nome do Wi-Fi)
         let art = (0..96 * 96u32).flat_map(|p| [(200 - p / 96) as u8, (90 + p % 96) as u8, (120 + p / 96) as u8, 255]).collect();
         with_st(|st| {
             st.has_media = true;
@@ -5532,20 +5552,21 @@ pub fn foto(tela_w: f32, detalhe: Option<&str>, editando: bool) {
             st.art_w = 96;
             st.art_h = 96;
             st.art_new = true;
-            st.ssid = "Home".into();
-            st.radio = [1, 1];
-            st.airdrop = 1;
+            estado_exemplo(st);
         });
     } else {
+        let _ = std::panic::catch_unwind(|| load_radios(0));
+        read_fast_agora();
+        // O GSMTC pode esperar pela própria thread STA, sem laço de mensagens na foto.
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             read_media_agora();
             let _ = tx.send(());
         });
         let _ = rx.recv_timeout(std::time::Duration::from_secs(3));
+        let b = ler_brilho();
+        with_st(|s| s.bright = b);
     }
-    let b = ler_brilho();
-    with_st(|s| s.bright = b);
     cs.open = true;
     cs.editing = editando && tahoe();
     if let Some(d) = detalhe {
@@ -5560,10 +5581,17 @@ pub fn foto(tela_w: f32, detalhe: Option<&str>, editando: bool) {
         };
         if let Some(det) = det.filter(|d| tahoe() || *d == Det::Espelhar) {
             cs.detail = Some(det);
-            if det == Det::Som {
-                cs.det_outs = outputs();
+            if crate::foto::exemplo() {
+                // Nunca listar redes, aparelhos pareados ou saídas de som da pessoa.
+                cs.nets.clear();
+                cs.bts = vec![BtDevice { name: "Headphones".into(), connected: true, battery: 75, ..Default::default() }];
+                cs.det_outs = vec![Out { id: String::new(), name: tr("Alto-falantes"), def: true }];
+            } else {
+                if det == Det::Som {
+                    cs.det_outs = outputs();
+                }
+                load_detail(det);
             }
-            load_detail(det);
         }
     }
     let (wd, hd) = (panel_w(), panel_h());

@@ -1107,9 +1107,7 @@ fn ler_status(st: &mut Status, l: &mut Leitor) {
         }
         // bateria (só em quem tem)
         let mut ps = SYSTEM_POWER_STATUS::default();
-        st.battery = if crate::foto::exemplo() {
-            Some(BatteryStatus::example())
-        } else if GetSystemPowerStatus(&mut ps).is_ok() {
+        st.battery = if GetSystemPowerStatus(&mut ps).is_ok() {
             BatteryStatus::from_windows(&ps)
         } else {
             None
@@ -1252,12 +1250,28 @@ fn pega_status() {
         s().st.hkl = GetKeyboardLayout(if fg.0.is_null() { 0 } else { GetWindowThreadProcessId(fg, None) }).0 as isize;
     }
 }
+fn status_exemplo() -> Status {
+    Status {
+        wlan: true, wifi_radio: true, wifi_on: true, wifi_sinal: 85, ssid: crate::foto::REDE_EXEMPLO.into(),
+        battery: Some(BatteryStatus::example()), bt: true, sound: true, vol: crate::foto::VOLUME_EXEMPLO,
+        cpu: -1, gpu: -1, ram: -1, disk: -1, net_down: -1.0, net_up: -1.0, ..Default::default()
+    }
+}
+
 fn refresh_status() {
+    // Uma foto de exemplo não precisa consultar o Wi-Fi, enumerar dispositivos
+    // ou expirar o Foco de quem está usando o PC.
+    if crate::foto::exemplo() {
+        s().st = status_exemplo();
+        return;
+    }
     // PR #178: a bateria dos dispositivos Bluetooth escolhidos para a barra
     if shell::setting("barra_bluetooth", "0") == "1" || !shell::setting("barra_baterias_bt", "").is_empty() {
         central::refresh_bluetooth_batteries();
     }
-    foco_expira();
+    if !shell::foto() {
+        foco_expira();
+    }
     pede_status();
     pega_status();
 }

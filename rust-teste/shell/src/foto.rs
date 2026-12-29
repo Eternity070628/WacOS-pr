@@ -13,6 +13,8 @@ use comum::*;
 
 use crate::{apps, backdrop, dock, menubar, shell, ui};
 
+pub(crate) const REDE_EXEMPLO: &str = "Home";
+pub(crate) const VOLUME_EXEMPLO: f32 = 0.42;
 static EXEMPLO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static PAPEL: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 /// --exemplo: dados de exemplo no lugar dos do PC (a mídia tocando, a rede, as notas, os lembretes, a cidade do tempo
