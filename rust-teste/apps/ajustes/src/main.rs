@@ -25,6 +25,7 @@ mod paginas3;
 mod wallpaper_grid;
 mod mouse;
 mod sistema;
+mod wifi_pagina;
 mod sentinela; // a interface parou? a pilha vai para o ajustes.log
 mod storage;
 mod storage_cache;
@@ -896,8 +897,6 @@ pub fn rebuild() {
         unsafe {
             let _ = PostMessageW(HWND(h as *mut c_void), WM_APP_REBUILD, WPARAM(0), LPARAM(0));
         }
-    } else if A.get().is_some() && modo_foto() {
-        // a foto refaz a página na hora
     }
 }
 pub fn redraw() {

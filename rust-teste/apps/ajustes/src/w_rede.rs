@@ -292,36 +292,6 @@ fn _uso() {
 }
 
 // ---- Wi-Fi: redes conhecidas (perfis do Native Wifi)
-/// (interface, nomes dos perfis) da primeira placa de Wi-Fi
-fn perfis() -> Option<(GUID, Vec<String>)> {
-    unsafe {
-        let (mut ver, mut h) = (0u32, HANDLE::default());
-        if WlanOpenHandle(2, None, &mut ver, &mut h) != 0 {
-            return None;
-        }
-        let mut r = None;
-        let mut list: *mut WLAN_INTERFACE_INFO_LIST = std::ptr::null_mut();
-        if WlanEnumInterfaces(h, None, &mut list) == 0 && !list.is_null() {
-            if (*list).dwNumberOfItems > 0 {
-                let g = (*list).InterfaceInfo[0].InterfaceGuid;
-                let mut pl: *mut WLAN_PROFILE_INFO_LIST = std::ptr::null_mut();
-                let mut nomes = Vec::new();
-                if WlanGetProfileList(h, &g, None, &mut pl) == 0 && !pl.is_null() {
-                    let n = (*pl).dwNumberOfItems as usize;
-                    let base = (*pl).ProfileInfo.as_ptr();
-                    for i in 0..n {
-                        nomes.push(from_w(&(*base.add(i)).strProfileName));
-                    }
-                    WlanFreeMemory(pl as *const c_void);
-                }
-                r = Some((g, nomes));
-            }
-            WlanFreeMemory(list as *const c_void);
-        }
-        WlanCloseHandle(h, None);
-        r
-    }
-}
 fn esquece_rede(g: GUID, nome: &str) -> bool {
     unsafe {
         let (mut ver, mut h) = (0u32, HANDLE::default());
@@ -338,14 +308,16 @@ fn esquece_rede(g: GUID, nome: &str) -> bool {
 pub fn redes_conhecidas() -> Page {
     let mut p = Page::default();
     let mut gr = g0(vec![]);
-    if let Some((g, nomes)) = (!crate::indexando_busca()).then(perfis).flatten() {
-        let atual = crate::sistema::wifi_current();
+    let dados = crate::wifi_pagina::obter();
+    if let Some((w, g, nomes)) = dados.as_ref().and_then(|w| Some((w, w.placa?, w.perfis.as_ref()?))) {
         for n in nomes {
-            let (n2, atual) = (n.clone(), atual.clone());
-            let mut r = button(&n, "Esquecer…", move || {
-                let aviso = if n2 == atual { "Você está conectado a esta rede: a conexão cai agora e o computador não volta a entrar nela sozinho." } else { "O computador não vai mais entrar nesta rede sozinho; para voltar, será preciso a senha de novo." };
+            let (n2, atual) = (n.clone(), n == &w.atual);
+            let mut r = button(n, "Esquecer…", move || {
+                let aviso = if atual { "Você está conectado a esta rede: a conexão cai agora e o computador não volta a entrar nela sozinho." } else { "O computador não vai mais entrar nesta rede sozinho; para voltar, será preciso a senha de novo." };
                 if wc::confirma("Esquecer esta rede?", aviso) {
-                    esquece_rede(g, &n2);
+                    if esquece_rede(g, &n2) {
+                        crate::wifi_pagina::invalidar();
+                    }
                     rebuild();
                 }
             }, "");
@@ -354,11 +326,11 @@ pub fn redes_conhecidas() -> Page {
         }
     }
     if gr.rows.is_empty() {
-        gr.rows.push(note("Nenhuma rede salva."));
+        gr.rows.push(note(if dados.is_none() { "Carregando…" } else { "Nenhuma rede salva." }));
     }
     p.groups.push(gr);
     p
 }
-pub fn linha_redes_conhecidas() -> Row {
-    link_subpagina_v("Redes Conhecidas", "Redes Conhecidas", redes_conhecidas, 0xE701, C_BLUE, || perfis().map(|x| x.1.len().to_string()).unwrap_or_default())
+pub fn linha_redes_conhecidas(total: Option<usize>) -> Row {
+    link_subpagina_v("Redes Conhecidas", "Redes Conhecidas", redes_conhecidas, 0xE701, C_BLUE, move || total.map(|n| n.to_string()).unwrap_or_default())
 }

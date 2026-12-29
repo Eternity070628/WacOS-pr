@@ -361,7 +361,7 @@ const NOME_Y: f32 = 107.0;
 const SUB_Y: f32 = 134.5;
 
 // ================= Wi-Fi
-unsafe fn wifi_marks(c: &Ctx, rr: RectF, x: f32, signal: i32, secure: bool, strong: f32, mid: f32) {
+unsafe fn wifi_marks(c: &Ctx, rr: RectF, x: f32, signal: u32, secure: bool, strong: f32, mid: f32) {
     let mut wk = c.text;
     wk.a *= if signal > 66 {
         1.0
@@ -378,7 +378,8 @@ unsafe fn wifi_marks(c: &Ctx, rr: RectF, x: f32, signal: i32, secure: bool, stro
 pub fn wifi() -> Page {
     let mut p = Page::default();
     let st = sys::radio_state(sys::RADIO_WIFI);
-    if !sys::wifi_present() && st == -1 {
+    let dados = crate::wifi_pagina::obter();
+    if st == -1 && dados.as_ref().is_some_and(|w| w.placa.is_none()) {
         p.groups.push(plain(hero(0xE701, C_BLUE, "Wi\u{2011}Fi", "Nenhum adaptador de Wi\u{2011}Fi foi encontrado neste computador. A conexão de rede está em Rede.")));
         p.groups.push(g0(vec![link("Rede", || open_uri("ms-settings:network"), 0xE774, C_BLUE)]));
         return p;
@@ -388,18 +389,19 @@ pub fn wifi() -> Page {
     t.icon = 0xE701;
     t.icon_color = C_BLUE;
     t.height = 64.0;
-    let cur = sys::wifi_current();
+    let cur = dados.as_ref().map_or("", |w| w.atual.as_str());
+    let redes = dados.as_ref().map_or(&[][..], |w| w.redes.as_slice());
     let mut top = g0(vec![t]);
     if !cur.is_empty() && st != 0 {
         // rede atual: nome, "● Conectado" em verde, cadeado, sinal e Detalhes…
         let (mut sig, mut sec) = (100, true);
-        for n in sys::wifi_networks() {
+        for n in redes {
             if n.connected {
                 sig = n.signal;
                 sec = n.secure;
             }
         }
-        let cur2 = cur.clone();
+        let cur2 = cur.to_owned();
         let r = custom(54.0, move |c, rr| unsafe {
             text(c, &cur2, rf(rr.left + 10.0, rr.top + 7.0, rr.right - 160.0, rr.top + 27.0), &c.body, c.text);
             fill_ellipse(c, pt(rr.left + 15.0, rr.top + 37.0), 4.5, col(0.2, 0.78, 0.35, 1.0));
@@ -420,25 +422,27 @@ pub fn wifi() -> Page {
         return p;
     }
     let (mut known, mut other) = (g(vec![], "Redes Conhecidas", ""), g(vec![], "Outras Redes", ""));
-    for n in sys::wifi_networks() {
+    for n in redes {
         if n.connected {
             continue;
         }
-        let (ssid, secure, is_known, signal) = (n.ssid.clone(), n.secure, n.known, n.signal);
-        let s2 = ssid.clone();
+        let (s2, secure, is_known, signal) = (n.ssid.clone(), n.secure, n.known, n.signal);
+        let net = n.clone();
         let r = custom(42.0, move |c, rr| unsafe {
             text(c, &s2, rf(rr.left + 30.0, rr.top, rr.right - 80.0, rr.bottom), &c.body, c.text);
             wifi_marks(c, rr, rr.right - 12.0, signal, secure, 0.7, 0.45);
         });
         let r = on_click_at(r, move |_, _| {
             if is_known || !secure {
-                sys::wifi_connect(&ssid, "", secure);
+                sys::wifi_connect(&net, "");
+                crate::wifi_pagina::invalidar();
                 rebuild();
                 return;
             }
-            let s3 = ssid.clone();
-            ask_text(&format!("{}{}{}", tr("A rede Wi\u{2011}Fi “"), ssid, tr("” requer uma senha.")), "", "Conectar", true, Rc::new(move |pw: String| {
-                sys::wifi_connect(&s3, &pw, true);
+            let selecionada = net.clone();
+            ask_text(&format!("{}{}{}", tr("A rede Wi\u{2011}Fi “"), net.ssid, tr("” requer uma senha.")), "", "Conectar", true, Rc::new(move |pw: String| {
+                sys::wifi_connect(&selecionada, &pw);
+                crate::wifi_pagina::invalidar();
                 rebuild();
             }), "");
         });
@@ -454,13 +458,15 @@ pub fn wifi() -> Page {
     if !other.rows.is_empty() {
         p.groups.push(other);
     }
-    if !cur.is_empty() {
-        p.groups.push(g0(vec![button(&format!("{}{}{}", tr("Desconectar de “"), cur, tr("”")), "Desconectar", || {
-            sys::wifi_disconnect();
+    if let Some(g) = dados.as_ref().and_then(|w| w.placa).filter(|_| !cur.is_empty()) {
+        p.groups.push(g0(vec![button(&format!("{}{}{}", tr("Desconectar de “"), cur, tr("”")), "Desconectar", move || {
+            sys::wifi_disconnect(g);
+            crate::wifi_pagina::invalidar();
             rebuild();
         }, "")]));
     }
-    p.groups.push(g0(vec![crate::w_rede::linha_redes_conhecidas()])); // esquecer redes salvas (WlanDeleteProfile)
+    let total = dados.as_ref().and_then(|w| w.perfis.as_ref()).map(Vec::len);
+    p.groups.push(g0(vec![crate::w_rede::linha_redes_conhecidas(total)])); // esquecer redes salvas (WlanDeleteProfile)
     p.groups.push(plain(buttons(vec![("Avançado…", f0(|| open_uri("ms-settings:network-wifisettings")))])));
     p
 }

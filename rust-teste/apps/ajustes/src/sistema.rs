@@ -2,9 +2,8 @@
 //! IPolicyConfig (trocar o dispositivo de som padrão), a mesma interface que o próprio Windows usa.
 #![allow(dead_code, non_snake_case)]
 
-use std::collections::HashMap;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::Mutex;
 
 use comum::windows::core::*;
@@ -177,14 +176,6 @@ pub fn set_default_audio(id: &str) -> bool {
 }
 
 // ================= Wi-Fi
-#[derive(Clone)]
-pub struct WifiNet {
-    pub ssid: String,
-    pub signal: i32,
-    pub secure: bool,
-    pub known: bool,
-    pub connected: bool,
-}
 static WLAN: Mutex<isize> = Mutex::new(0);
 fn wlan() -> HANDLE {
     let mut g = WLAN.lock().unwrap();
@@ -196,112 +187,17 @@ fn wlan() -> HANDLE {
     }
     HANDLE(*g as *mut c_void)
 }
-fn wlan_if() -> Option<GUID> {
-    let h = wlan();
-    if h.0.is_null() {
-        return None;
-    }
-    unsafe {
-        let mut list: *mut WLAN_INTERFACE_INFO_LIST = std::ptr::null_mut();
-        if WlanEnumInterfaces(h, None, &mut list) != 0 || list.is_null() {
-            return None;
-        }
-        let r = if (*list).dwNumberOfItems > 0 { Some((*list).InterfaceInfo[0].InterfaceGuid) } else { None };
-        WlanFreeMemory(list as *const c_void);
-        r
-    }
-}
-fn ssid_text(s: &DOT11_SSID) -> String {
-    String::from_utf8_lossy(&s.ucSSID[..(s.uSSIDLength as usize).min(32)]).to_string()
-}
 fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;")
 }
-static WIFI_INFO: Mutex<Option<(HashMap<String, i32>, HashMap<String, String>)>> = Mutex::new(None);
-pub fn wifi_present() -> bool {
-    wlan_if().is_some()
-}
-pub fn wifi_current() -> String {
-    let Some(g) = wlan_if() else { return String::new() };
-    unsafe {
-        let (mut sz, mut ca, mut t) = (0u32, std::ptr::null_mut::<c_void>(), WLAN_OPCODE_VALUE_TYPE::default());
-        if WlanQueryInterface(wlan(), &g, wlan_intf_opcode_current_connection, None, &mut sz, &mut ca, Some(&mut t)) != 0 || ca.is_null() {
-            return String::new();
-        }
-        let a = &*(ca as *const WLAN_CONNECTION_ATTRIBUTES);
-        let s = if a.isState == wlan_interface_state_connected { ssid_text(&a.wlanAssociationAttributes.dot11Ssid) } else { String::new() };
-        WlanFreeMemory(ca);
-        s
-    }
-}
-static LAST_SCAN: AtomicU32 = AtomicU32::new(0);
-static EMPTY_SCANS: AtomicU32 = AtomicU32::new(0);
-static LAST_WIFI_NETS: Mutex<Vec<WifiNet>> = Mutex::new(Vec::new());
-pub fn wifi_networks() -> Vec<WifiNet> {
-    let mut r: Vec<WifiNet> = Vec::new();
-    let Some(g) = wlan_if() else { return r };
-    unsafe {
-        let mut list: *mut WLAN_AVAILABLE_NETWORK_LIST = std::ptr::null_mut();
-        let lrc = WlanGetAvailableNetworkList(wlan(), &g, 0, None, &mut list);
-        // dispara WlanScan DEPOIS de ler o cache atual para o driver não devolver lista vazia logo em seguida
-        let now = GetTickCount();
-        if now.wrapping_sub(LAST_SCAN.load(Ordering::Relaxed)) > 15000 {
-            LAST_SCAN.store(now, Ordering::Relaxed);
-            let _ = WlanScan(wlan(), &g, None, None, None); // o resultado chega na próxima leitura
-        }
-        if lrc != 0 || list.is_null() {
-            return LAST_WIFI_NETS.lock().unwrap().clone();
-        }
-        let mut info = WIFI_INFO.lock().unwrap();
-        let (auth, prof) = info.get_or_insert_with(|| (HashMap::new(), HashMap::new()));
-        let n = (*list).dwNumberOfItems as usize;
-        let base = (*list).Network.as_ptr();
-        for i in 0..n {
-            let nw = &*base.add(i);
-            let ssid = ssid_text(&nw.dot11Ssid);
-            if ssid.is_empty() {
-                continue;
-            }
-            let connected = nw.dwFlags & WLAN_AVAILABLE_NETWORK_CONNECTED != 0;
-            let known = nw.dwFlags & WLAN_AVAILABLE_NETWORK_HAS_PROFILE != 0;
-            if known {
-                prof.insert(ssid.clone(), from_w(&nw.strProfileName));
-            }
-            auth.insert(ssid.clone(), nw.dot11DefaultAuthAlgorithm.0);
-            if let Some(it) = r.iter_mut().find(|x| x.ssid == ssid) {
-                // a mesma rede aparece com e sem perfil: junta
-                it.connected |= connected;
-                it.known |= known;
-                it.signal = it.signal.max(nw.wlanSignalQuality as i32);
-                continue;
-            }
-            r.push(WifiNet { ssid, signal: nw.wlanSignalQuality as i32, secure: nw.bSecurityEnabled.as_bool(), known, connected });
-        }
-        WlanFreeMemory(list as *const c_void);
-    }
-    r.sort_by(|a, b| b.signal.cmp(&a.signal));
-    let mut cache = LAST_WIFI_NETS.lock().unwrap();
-    let has_other = r.iter().any(|x| !x.connected);
-    let prev_other = cache.iter().any(|x| !x.connected);
-    if !has_other && prev_other && EMPTY_SCANS.fetch_add(1, Ordering::Relaxed) < 3 {
-        let cur = wifi_current();
-        let mut kept = cache.clone();
-        for it in &mut kept {
-            it.connected = !cur.is_empty() && it.ssid == cur;
-        }
-        return kept;
-    }
-    EMPTY_SCANS.store(0, Ordering::Relaxed);
-    *cache = r.clone();
-    r
-}
-pub fn wifi_connect(ssid: &str, password: &str, secure: bool) -> bool {
-    let Some(g) = wlan_if() else { return false };
-    let (auth, prof) = WIFI_INFO.lock().unwrap().clone().unwrap_or_default();
-    let profile = match prof.get(ssid) {
-        Some(p) if password.is_empty() => p.clone(),
+// A ação usa a mesma entrada exibida, inclusive quando a placa muda durante
+// a seleção. Não dependa de mapas globais de SSID de varreduras anteriores.
+pub fn wifi_connect(net: &comum::wifi::Rede, password: &str) -> bool {
+    let (ssid, g, secure) = (&net.ssid, net.adapter, net.secure);
+    let profile = match (net.known, password.is_empty()) {
+        (true, true) => net.profile.clone(),
         _ => {
-            let a = auth.get(ssid).copied().unwrap_or(DOT11_AUTH_ALGO_RSNA_PSK.0);
+            let a = net.auth;
             let au = if !secure {
                 "open"
             } else if a == DOT11_AUTH_ALGO_WPA3_SAE.0 {
@@ -329,11 +225,9 @@ pub fn wifi_connect(ssid: &str, password: &str, secure: bool) -> bool {
     let p = WLAN_CONNECTION_PARAMETERS { wlanConnectionMode: wlan_connection_mode_profile, strProfile: pc(&pw), dot11BssType: dot11_BSS_type_infrastructure, ..Default::default() };
     unsafe { WlanConnect(wlan(), &g, &p, None) == 0 }
 }
-pub fn wifi_disconnect() {
-    if let Some(g) = wlan_if() {
-        unsafe {
-            let _ = WlanDisconnect(wlan(), &g, None);
-        }
+pub fn wifi_disconnect(g: GUID) {
+    unsafe {
+        let _ = WlanDisconnect(wlan(), &g, None);
     }
 }
 
@@ -362,6 +256,9 @@ fn radios_load() {
             let _ = r.StateChanged(&TypedEventHandler::new(move |s: &Option<wdr::Radio>, _| {
                 if let Some(s) = s {
                     RSTATE[k].store((s.State()? == wdr::RadioState::On) as i32, Ordering::Relaxed);
+                    if k == RADIO_WIFI {
+                        crate::wifi_pagina::invalidar();
+                    }
                 }
                 crate::rebuild();
                 Ok(())
@@ -383,6 +280,14 @@ fn radios_load() {
 }
 /// 1 ligado, 0 desligado, -1 não existe (ainda carregando: -2)
 pub fn radio_state(r: usize) -> i32 {
+    if r == RADIO_WIFI {
+        if crate::indexando_busca() {
+            return -2;
+        }
+        if crate::modo_foto() {
+            return 1;
+        }
+    }
     if !RSTARTED.swap(true, Ordering::Relaxed) {
         std::thread::spawn(|| {
             unsafe {
@@ -444,6 +349,7 @@ pub fn set_radio(which: usize, on: bool) {
             }
         }
         if which == RADIO_WIFI {
+            crate::wifi_pagina::invalidar();
             avisa_wifi(msg, true, on, actual);
         }
         if ci.is_ok() {

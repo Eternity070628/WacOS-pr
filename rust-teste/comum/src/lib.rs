@@ -25,6 +25,7 @@ pub mod barramac;
 pub mod cfmt;
 pub mod cidades;
 pub mod cjk;
+pub mod consulta;
 pub mod compartilhar; // a janela de Compartilhar do Windows (issue #1101)
 pub mod ctxmenu;
 pub mod cursor;
@@ -68,6 +69,7 @@ pub mod url_busca; // URLs que o Shell aceita buscar (fontes da Ilha)
 pub mod util;
 pub mod vidro;
 pub mod weather_sky;
+pub mod wifi;
 
 pub use cfmt::Arg;
 pub use idioma::{tr, tr_pick};

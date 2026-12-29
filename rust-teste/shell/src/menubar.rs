@@ -735,72 +735,86 @@ struct Status {
     net_down: f64,
     net_up: f64,
 }
-/// o rádio de alguma placa de Wi-Fi está ligado (no software e no hardware)
-fn wifi_radio_ligado() -> bool {
-    unsafe {
-        let (mut ver, mut h) = (0u32, HANDLE::default());
-        if WlanOpenHandle(2, None, &mut ver, &mut h) != 0 {
-            return false;
+#[derive(Default, PartialEq)]
+struct Rede {
+    wlan: bool,
+    radio: bool,
+    conexao: Option<(String, u32)>,
+    cabo: bool,
+    pedido: Option<(i32, u32)>,
+}
+
+impl Rede {
+    fn aplicar(&self, st: &mut Status) {
+        st.wlan = self.wlan;
+        st.wifi_on = self.conexao.is_some();
+        st.wifi_radio = self.radio;
+        st.wired = self.cabo;
+        (st.ssid, st.wifi_sinal) = self.conexao.clone().unwrap_or_default();
+    }
+
+    fn nome(&self) -> String {
+        match &self.conexao {
+            Some((s, _)) if s.is_empty() => tr("Conectado"), // sem permissão para o nome (#40)
+            Some((s, _)) => s.clone(),
+            None => String::new(),
         }
-        let mut ligado = false;
-        let mut list: *mut WLAN_INTERFACE_INFO_LIST = std::ptr::null_mut();
-        if WlanEnumInterfaces(h, None, &mut list) == 0 && !list.is_null() {
-            let l = &*list;
-            for info in std::slice::from_raw_parts(l.InterfaceInfo.as_ptr(), l.dwNumberOfItems as usize) {
-                let (mut sz, mut rs) = (0u32, std::ptr::null_mut::<c_void>());
-                if WlanQueryInterface(h, &info.InterfaceGuid, wlan_intf_opcode_radio_state, None, &mut sz, &mut rs, None) == 0 && !rs.is_null() {
-                    if sz as usize >= std::mem::size_of::<WLAN_RADIO_STATE>() {
-                        let r = &*(rs as *const WLAN_RADIO_STATE);
-                        let n = (r.dwNumberOfPhys as usize).min(r.PhyRadioState.len());
-                        ligado |= r.PhyRadioState[..n].iter().any(|p| p.dot11SoftwareRadioState == dot11_radio_state_on && p.dot11HardwareRadioState == dot11_radio_state_on);
-                    }
-                    WlanFreeMemory(rs);
-                }
-            }
-            WlanFreeMemory(list as *const c_void);
-        }
-        WlanCloseHandle(h, None);
-        ligado
     }
 }
-/// o Wi-Fi está conectado? O nome e a qualidade do sinal (0 a 100) da rede (o nome da rede só sai com a permissão de localização; issue #40)
-fn wifi_name() -> Option<(String, u32)> {
-    unsafe {
-        let (mut ver, mut h) = (0u32, HANDLE::default());
-        if WlanOpenHandle(2, None, &mut ver, &mut h) != 0 {
-            return None;
-        }
-        let mut ok = None;
-        let mut list: *mut WLAN_INTERFACE_INFO_LIST = std::ptr::null_mut();
-        if WlanEnumInterfaces(h, None, &mut list) == 0 && !list.is_null() {
-            let l = &*list;
-            let items = std::slice::from_raw_parts(l.InterfaceInfo.as_ptr(), l.dwNumberOfItems as usize);
-            for info in items {
-                if info.isState != wlan_interface_state_connected {
-                    continue;
-                }
-                let mut ssid = String::new();
-                let mut sinal = 100;
-                let (mut sz, mut ca) = (0u32, std::ptr::null_mut::<c_void>());
-                if WlanQueryInterface(h, &info.InterfaceGuid, wlan_intf_opcode_current_connection, None, &mut sz, &mut ca, None) == 0 && !ca.is_null() {
-                    if sz as usize >= std::mem::size_of::<WLAN_CONNECTION_ATTRIBUTES>() {
-                        let c = &*(ca as *const WLAN_CONNECTION_ATTRIBUTES);
-                        let s_ = &c.wlanAssociationAttributes.dot11Ssid;
-                        let len = (s_.uSSIDLength as usize).min(s_.ucSSID.len());
-                        ssid = String::from_utf8_lossy(&s_.ucSSID[..len]).into_owned();
-                        sinal = c.wlanAssociationAttributes.wlanSignalQuality;
-                    }
-                    WlanFreeMemory(ca);
-                }
-                ok = Some((ssid, sinal));
-                break;
-            }
-            WlanFreeMemory(list as *const c_void);
-        }
-        WlanCloseHandle(h, None);
-        ok
+
+static REDE: consulta::Consulta<Rede> = consulta::Consulta::nova();
+
+fn ler_rede() -> Rede {
+    let pedido = WIFI_PEDIDO.load(Ordering::SeqCst);
+    let mut r = Rede {
+        cabo: crate::wifi_barra::wired_connected(),
+        pedido: (pedido >= 2).then(|| (pedido, WIFI_PEDIDO_AT.load(Ordering::SeqCst))),
+        ..Default::default()
+    };
+    let Some(wlan) = wifi::Cliente::abrir() else { return r };
+    let Some(placas) = wlan.interfaces() else { return r };
+    r.wlan = !placas.is_empty();
+    if let Some(info) = placas.iter().find(|i| i.isState == wlan_interface_state_connected) {
+        let atual = wlan.conexao(&info.InterfaceGuid).ok().flatten();
+        r.conexao = Some(atual.unwrap_or_else(|| (String::new(), 100)));
+        r.radio = true;
+    } else {
+        r.radio = placas.iter().any(|i| wlan.radio(&i.InterfaceGuid) == Some(true));
     }
+    r
 }
+
+/// A barra e a Central compartilham a leitura. Aguardar o serviço do Wi-Fi
+/// não deve atrasar volume, bateria, relógio ou a abertura da Central.
+fn rede_atual(segundos: u64) -> Option<std::sync::Arc<Rede>> {
+    if shell::foto() {
+        return Some(std::sync::Arc::new(ler_rede()));
+    }
+    REDE.obter(std::time::Duration::from_secs(segundos), |_| {
+        static AVISOS: std::sync::Once = std::sync::Once::new();
+        AVISOS.call_once(|| unsafe { ouve_wifi() });
+        Some(ler_rede())
+    }, acorda_leitor)
+}
+
+pub(crate) fn nome_wifi() -> String {
+    rede_atual(1).map(|r| r.nome()).unwrap_or_default()
+}
+
+#[test]
+fn rede_sem_permissao_mantem_conexao_e_desconectar_limpa_nome_e_sinal() {
+    let mut st = Status::default();
+    let r = Rede { wlan: true, radio: true, conexao: Some((String::new(), 100)), ..Default::default() };
+    r.aplicar(&mut st);
+    assert!(st.wifi_on && st.wifi_radio && st.ssid.is_empty());
+    assert!(!r.nome().is_empty());
+    let r = Rede { conexao: Some(("Home".into(), 60)), ..r };
+    r.aplicar(&mut st);
+    assert_eq!((st.ssid.as_str(), st.wifi_sinal), ("Home", 60));
+    Rede::default().aplicar(&mut st);
+    assert!(!st.wifi_on && st.ssid.is_empty() && st.wifi_sinal == 0);
+}
+
 /// velocidade de rede para a barra: "512K", "1.2M", "3.4G" ("–" = ainda não lida)
 fn taxa(bytes_s: f64) -> String {
     if bytes_s < 0.0 {
@@ -989,7 +1003,6 @@ fn ler_uso(st: &mut Status, u: &mut Uso) {
     }
 }
 static AUDIO_STALE: AtomicBool = AtomicBool::new(false);
-static WIFI_STALE: AtomicBool = AtomicBool::new(false);
 /// o Wi-Fi que o usuário acabou de pedir: -1 nada; 0/1 desligar/ligar, com o Windows ainda trocando; 2/3 o mesmo, já
 /// trocado, à espera de uma leitura que concorde. Enquanto vale, a barra mostra o pedido e não a leitura velha
 static WIFI_PEDIDO: AtomicI32 = AtomicI32::new(-1);
@@ -1015,7 +1028,10 @@ pub fn wifi_pronto(on: bool, ficou: bool) {
 }
 /// acorda a thread que lê o estado da barra, com o Wi-Fi incluído (qualquer thread)
 fn le_wifi() {
-    WIFI_STALE.store(true, Ordering::SeqCst);
+    REDE.invalidar();
+    acorda_leitor();
+}
+fn acorda_leitor() {
     let ev = PEDIDO.load(Ordering::Relaxed);
     if ev != 0 {
         unsafe {
@@ -1048,7 +1064,7 @@ unsafe fn ouve_wifi() {
     }
 }
 struct Leitor {
-    wifi_at: u32,
+    pedido_lido: Option<(i32, u32)>,
     audio_at: u32,
     bt_at: u32,
     vol: Option<IAudioEndpointVolume>,
@@ -1058,52 +1074,10 @@ fn ler_status(st: &mut Status, l: &mut Leitor) {
     st.foco = central::foco_ligado();
     unsafe {
         let now = GetTickCount();
-        // Wi-Fi: existe placa? está conectada? (a cada 5 s)
-        if l.wifi_at == 0 || WIFI_STALE.swap(false, Ordering::Relaxed) || now.wrapping_sub(l.wifi_at) > 5000 {
-            l.wifi_at = now;
-            st.wlan = false;
-            let (mut ver, mut h) = (0u32, HANDLE::default());
-            if WlanOpenHandle(2, None, &mut ver, &mut h) == 0 {
-                let mut list: *mut WLAN_INTERFACE_INFO_LIST = std::ptr::null_mut();
-                if WlanEnumInterfaces(h, None, &mut list) == 0 && !list.is_null() {
-                    st.wlan = (*list).dwNumberOfItems > 0;
-                    WlanFreeMemory(list as *const c_void);
-                }
-                WlanCloseHandle(h, None);
-            }
-            st.ssid.clear();
-            st.wifi_on = false;
-            st.wifi_radio = false;
-            st.wifi_sinal = 0;
-            if st.wlan {
-                if let Some((n, sinal)) = wifi_name() {
-                    st.ssid = n;
-                    st.wifi_on = true;
-                    st.wifi_sinal = sinal;
-                }
-                st.wifi_radio = st.wifi_on || wifi_radio_ligado();
-            }
-            // cabo ligado (placa Ethernet com gateway)? Aí o Wi-Fi desconectado não aparece na barra
-            st.wired = false;
-            let mut sz = 16 * 1024u32;
-            let mut buf = vec![0u8; sz as usize];
-            let mut rc = GetAdaptersInfo(Some(buf.as_mut_ptr() as *mut IP_ADAPTER_INFO), &mut sz);
-            if rc == ERROR_BUFFER_OVERFLOW.0 {
-                buf.resize(sz as usize, 0);
-                rc = GetAdaptersInfo(Some(buf.as_mut_ptr() as *mut IP_ADAPTER_INFO), &mut sz);
-            }
-            if rc == 0 {
-                let mut a = buf.as_ptr() as *const IP_ADAPTER_INFO;
-                while !a.is_null() {
-                    let ad = &*a;
-                    let gw = std::ffi::CStr::from_ptr(ad.GatewayList.IpAddress.String.as_ptr() as *const i8).to_string_lossy();
-                    if ad.Type == MIB_IF_TYPE_ETHERNET && !gw.is_empty() && gw != "0.0.0.0" {
-                        st.wired = true;
-                        break;
-                    }
-                    a = ad.Next;
-                }
-            }
+        let pendente = WIFI_PEDIDO.load(Ordering::SeqCst) >= 2;
+        if let Some(r) = rede_atual(if pendente { 1 } else { 5 }) {
+            r.aplicar(st);
+            l.pedido_lido = r.pedido;
         }
         // bateria (só em quem tem)
         let mut ps = SYSTEM_POWER_STATUS::default();
@@ -1179,7 +1153,7 @@ static PEDIDO: AtomicIsize = AtomicIsize::new(0);
 fn pede_status() {
     if shell::foto() {
         // a foto lê na hora (sem a thread)
-        let mut l = Leitor { wifi_at: 0, audio_at: 0, bt_at: 0, vol: None, uso: Uso::default() };
+        let mut l = Leitor { pedido_lido: None, audio_at: 0, bt_at: 0, vol: None, uso: Uso::default() };
         let mut st = Status { cpu: -1, gpu: -1, ram: -1, disk: -1, net_down: -1.0, net_up: -1.0, ..Default::default() };
         ler_status(&mut st, &mut l);
         *ST_LIDO.lock().unwrap() = Some(st);
@@ -1192,15 +1166,11 @@ fn pede_status() {
         let bar = s().bar.0 as isize;
         std::thread::spawn(move || {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-            let mut l = Leitor { wifi_at: 0, audio_at: 0, bt_at: 0, vol: None, uso: Uso::default() };
+            let mut l = Leitor { pedido_lido: None, audio_at: 0, bt_at: 0, vol: None, uso: Uso::default() };
             let mut st = Status { cpu: -1, gpu: -1, ram: -1, disk: -1, net_down: -1.0, net_up: -1.0, ..Default::default() };
             let ev = HANDLE(PEDIDO.load(Ordering::Relaxed) as *mut c_void);
-            ouve_wifi();
             while WaitForSingleObject(ev, INFINITE) == WAIT_OBJECT_0 {
                 let pedido = WIFI_PEDIDO.load(Ordering::SeqCst);
-                if pedido >= 2 {
-                    WIFI_STALE.store(true, Ordering::SeqCst);
-                }
                 ler_status(&mut st, &mut l);
                 let mudou = {
                     let mut g = ST_LIDO.lock().unwrap();
@@ -1210,8 +1180,10 @@ fn pede_status() {
                 };
                 // o pedido acaba quando a leitura concorda com ele (o serviço do Wi-Fi demora a contar a troca) ou passado o
                 // prazo: 8 s depois de pronto, 20 s se ninguém avisou que terminou. Se o usuário pediu outro no meio, ele fica
-                let idade = GetTickCount().wrapping_sub(WIFI_PEDIDO_AT.load(Ordering::SeqCst));
-                let concorda = st.wifi_radio == (pedido % 2 == 1);
+                let inicio = WIFI_PEDIDO_AT.load(Ordering::SeqCst);
+                let idade = GetTickCount().wrapping_sub(inicio);
+                // Uma leitura de antes do clique não confirma o pedido novo.
+                let concorda = l.pedido_lido == Some((pedido, inicio)) && st.wifi_radio == (pedido % 2 == 1);
                 let fim = if pedido >= 2 { concorda || idade > 8000 } else { pedido >= 0 && idade > 20000 };
                 let acabou = fim && WIFI_PEDIDO.compare_exchange(pedido, -1, Ordering::SeqCst, Ordering::SeqCst).is_ok();
                 if (mudou || acabou) && bar != 0 {
@@ -4503,7 +4475,7 @@ pub fn wifi_changed() {
     if s().bar.0.is_null() {
         return;
     }
-    WIFI_STALE.store(true, Ordering::Relaxed);
+    REDE.invalidar();
     refresh_status();
     if s().open < 0 {
         render_all();

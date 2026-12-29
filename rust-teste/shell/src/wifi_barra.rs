@@ -47,17 +47,7 @@ fn azul() -> Cor {
 }
 const RED: Cor = Cor { r: 1.0, g: 0.27, b: 0.23, a: 1.0 };
 
-#[derive(Clone, PartialEq)]
-pub(crate) struct WifiNet {
-    pub(crate) ssid: String,
-    adapter: GUID,
-    signal: u32,
-    secure: bool,
-    known: bool,
-    connected: bool,
-    auth: i32,
-    profile: String,
-}
+pub(crate) use comum::wifi::Rede as WifiNet;
 
 #[derive(Clone, Default, PartialEq)]
 struct WifiScan {
@@ -220,16 +210,11 @@ fn tfs() -> &'static [IDWriteTextFormat; 4] {
 }
 
 // ================= WLAN (Win32 Native Wi-Fi)
-fn ssid_text(s_: &DOT11_SSID) -> String {
-    let n = (s_.uSSIDLength as usize).min(s_.ucSSID.len());
-    String::from_utf8_lossy(&s_.ucSSID[..n]).into_owned()
-}
-
 fn xml_escape(s_: &str) -> String {
     s_.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;")
 }
 
-fn wired_connected() -> bool {
+pub(crate) fn wired_connected() -> bool {
     unsafe {
         let mut sz = 16 * 1024u32;
         let mut buf = vec![0u8; sz as usize];
@@ -260,7 +245,12 @@ enum Join {
     NeedsProfile,
 }
 
-impl WifiNet {
+trait JoinNetwork {
+    fn psk(&self) -> bool;
+    fn join(&self) -> Join;
+}
+
+impl JoinNetwork for WifiNet {
     /// rede pessoal, com uma senha só
     fn psk(&self) -> bool {
         self.secure && [DOT11_AUTH_ALGO_WPA_PSK.0, DOT11_AUTH_ALGO_RSNA_PSK.0, DOT11_AUTH_ALGO_WPA3_SAE.0].contains(&self.auth)
@@ -291,100 +281,46 @@ fn scan_wifi(force_rescan: bool) -> WifiScan {
     let mut any_ok = false;
     let mut saw_denied = false;
 
-    unsafe {
-        let (mut ver, mut h) = (0u32, HANDLE::default());
-        if WlanOpenHandle(2, None, &mut ver, &mut h) == 0 {
-            let mut list: *mut WLAN_INTERFACE_INFO_LIST = std::ptr::null_mut();
-            if WlanEnumInterfaces(h, None, &mut list) == 0 && !list.is_null() {
-                let items = std::slice::from_raw_parts((*list).InterfaceInfo.as_ptr(), (*list).dwNumberOfItems as usize);
-                res.has_adapter = !items.is_empty();
-                let now = GetTickCount();
-                let do_scan = force_rescan || now.wrapping_sub(LAST_SCAN.load(Ordering::Relaxed)) > 15000;
-                if do_scan {
-                    LAST_SCAN.store(now, Ordering::Relaxed);
+    if let Some(wlan) = wifi::Cliente::abrir() {
+        if let Some(items) = wlan.interfaces() {
+            res.has_adapter = !items.is_empty();
+            let now = unsafe { GetTickCount() };
+            let do_scan = force_rescan || now.wrapping_sub(LAST_SCAN.load(Ordering::Relaxed)) > 15000;
+            if do_scan {
+                LAST_SCAN.store(now, Ordering::Relaxed);
+            }
+            for info in items {
+                let g = &info.InterfaceGuid;
+                res.iface_connected |= info.isState == wlan_interface_state_connected;
+                if cc_radio < 0 && wlan_radio_on != Some(true) {
+                    wlan_radio_on = wlan.radio(g).or(wlan_radio_on);
                 }
-
-                for info in items {
-                    if info.isState == wlan_interface_state_connected {
-                        res.iface_connected = true;
-                    }
-                    // estado do rádio via WLAN API (backup caso central::wifi_radio_state ainda esteja carregando)
-                    let (mut rsz, mut rptr) = (0u32, std::ptr::null_mut::<c_void>());
-                    if WlanQueryInterface(h, &info.InterfaceGuid, wlan_intf_opcode_radio_state, None, &mut rsz, &mut rptr, None) == 0 && !rptr.is_null() {
-                        let rs = &*(rptr as *const WLAN_RADIO_STATE);
-                        let phys = &rs.PhyRadioState[..rs.dwNumberOfPhys.min(64) as usize];
-                        if !phys.is_empty() {
-                            let on = phys.iter().any(|p| p.dot11SoftwareRadioState == dot11_radio_state_on && p.dot11HardwareRadioState == dot11_radio_state_on);
-                            wlan_radio_on = Some(wlan_radio_on.unwrap_or(false) || on);
-                        }
-                        WlanFreeMemory(rptr);
-                    }
-
-                    // rede conectada atual
-                    let (mut csz, mut cptr) = (0u32, std::ptr::null_mut::<c_void>());
-                    let qrc = WlanQueryInterface(h, &info.InterfaceGuid, wlan_intf_opcode_current_connection, None, &mut csz, &mut cptr, None);
-                    if qrc == ERROR_ACCESS_DENIED.0 {
-                        saw_denied = true;
-                    } else if qrc == 0 && !cptr.is_null() {
+                match wlan.conexao(g) {
+                    Ok(c) => {
                         any_ok = true;
-                        let ca = &*(cptr as *const WLAN_CONNECTION_ATTRIBUTES);
-                        if ca.isState == wlan_interface_state_connected {
+                        if let Some((name, _)) = c {
                             res.iface_connected = true;
-                            let name = ssid_text(&ca.wlanAssociationAttributes.dot11Ssid);
-                            if !name.is_empty() && res.current_ssid.is_empty() {
+                            if res.current_ssid.is_empty() {
                                 res.current_ssid = name;
                             }
                         }
-                        WlanFreeMemory(cptr);
                     }
-
-                    // lê o cache atual ANTES de disparar novo WlanScan: vários drivers limpam a lista
-                    // durante a varredura ativa e só devolvem os resultados ~2 s depois.
-                    let mut nl: *mut WLAN_AVAILABLE_NETWORK_LIST = std::ptr::null_mut();
-                    let lrc = WlanGetAvailableNetworkList(h, &info.InterfaceGuid, 0, None, &mut nl);
-                    if lrc == ERROR_ACCESS_DENIED.0 {
-                        saw_denied = true;
-                    } else if lrc == 0 && !nl.is_null() {
-                        any_ok = true;
-                        let nets = std::slice::from_raw_parts((*nl).Network.as_ptr(), (*nl).dwNumberOfItems as usize);
-                        for nw in nets {
-                            let ssid = ssid_text(&nw.dot11Ssid);
-                            if ssid.is_empty() {
-                                continue;
-                            }
-                            let connected = (nw.dwFlags & WLAN_AVAILABLE_NETWORK_CONNECTED) != 0;
-                            let known = (nw.dwFlags & WLAN_AVAILABLE_NETWORK_HAS_PROFILE) != 0;
-                            let secure = nw.bSecurityEnabled.as_bool();
-                            let auth = nw.dot11DefaultAuthAlgorithm.0;
-                            let profile = if known { from_w(&nw.strProfileName) } else { String::new() };
-
-                            if connected && res.current_ssid.is_empty() {
-                                res.current_ssid = ssid.clone();
-                            }
-
-                            // Mantenha perfil, segurança e placa da mesma entrada, mesmo com SSIDs repetidos.
-                            let net = WifiNet {
-                                ssid, adapter: info.InterfaceGuid, signal: nw.wlanSignalQuality,
-                                secure, known, connected, auth, profile,
-                            };
-                            if let Some(ex) = res.nets.iter_mut().find(|x| x.ssid == net.ssid) {
-                                if (net.connected, net.known, net.secure, net.signal) > (ex.connected, ex.known, ex.secure, ex.signal) {
-                                    *ex = net;
-                                }
-                            } else {
-                                res.nets.push(net);
-                            }
-                        }
-                        WlanFreeMemory(nl as *const c_void);
-                    }
-
-                    if do_scan {
-                        let _ = WlanScan(h, &info.InterfaceGuid, None, None, None);
-                    }
+                    Err(rc) => saw_denied |= rc == ERROR_ACCESS_DENIED.0,
                 }
-                WlanFreeMemory(list as *const c_void);
+                match wlan.redes(g, &mut res.nets) {
+                    Ok(()) => any_ok = true,
+                    Err(rc) => saw_denied |= rc == ERROR_ACCESS_DENIED.0,
+                }
+                if do_scan {
+                    wlan.varrer(g);
+                }
             }
-            WlanCloseHandle(h, None);
+        }
+    }
+    WifiNet::unificar(&mut res.nets);
+    if res.current_ssid.is_empty() {
+        if let Some(n) = res.nets.iter().find(|n| n.connected) {
+            res.current_ssid = n.ssid.clone();
         }
     }
     res.access_denied = saw_denied && !any_ok;
@@ -689,39 +625,14 @@ fn conecta_oculta(ssid: &str, seg: usize, senha: &str) -> bool {
     }
 }
 fn query_connection_state(adapter: GUID) -> (bool, bool, String) {
-    unsafe {
-        let (mut ver, mut h) = (0u32, HANDLE::default());
-        if WlanOpenHandle(2, None, &mut ver, &mut h) != 0 {
-            return (false, false, String::new());
-        }
-        let mut connected = false;
-        let mut disconnected = true;
-        let mut ssid = String::new();
-        let mut list: *mut WLAN_INTERFACE_INFO_LIST = std::ptr::null_mut();
-        if WlanEnumInterfaces(h, None, &mut list) == 0 && !list.is_null() {
-            let items = std::slice::from_raw_parts((*list).InterfaceInfo.as_ptr(), (*list).dwNumberOfItems as usize);
-            for info in items {
-                if info.InterfaceGuid != adapter {
-                    continue;
-                }
-                if info.isState != wlan_interface_state_disconnected {
-                    disconnected = false;
-                }
-                if info.isState == wlan_interface_state_connected {
-                    connected = true;
-                    let (mut csz, mut cptr) = (0u32, std::ptr::null_mut::<c_void>());
-                    if WlanQueryInterface(h, &info.InterfaceGuid, wlan_intf_opcode_current_connection, None, &mut csz, &mut cptr, None) == 0 && !cptr.is_null() {
-                        let ca = &*(cptr as *const WLAN_CONNECTION_ATTRIBUTES);
-                        ssid = ssid_text(&ca.wlanAssociationAttributes.dot11Ssid);
-                        WlanFreeMemory(cptr);
-                    }
-                    break;
-                }
-            }
-            WlanFreeMemory(list as *const c_void);
-        }
-        WlanCloseHandle(h, None);
-        (connected, disconnected, ssid)
+    let Some(wlan) = wifi::Cliente::abrir() else { return (false, false, String::new()) };
+    let info = wlan.interfaces().and_then(|items| items.into_iter().find(|i| i.InterfaceGuid == adapter));
+    let Some(info) = info else { return (false, true, String::new()) };
+    if info.isState == wlan_interface_state_connected {
+        let ssid = wlan.conexao(&adapter).ok().flatten().map(|c| c.0).unwrap_or_default();
+        (true, false, ssid)
+    } else {
+        (false, info.isState == wlan_interface_state_disconnected, String::new())
     }
 }
 

@@ -26,7 +26,6 @@ use comum::windows::Win32::Graphics::Gdi::*;
 use comum::windows::Win32::Graphics::Imaging::*;
 use comum::windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use comum::windows::Win32::Media::Audio::*;
-use comum::windows::Win32::NetworkManagement::WiFi::*;
 use comum::windows::Win32::System::Com::*;
 use comum::windows::Win32::System::Registry::*;
 use comum::windows::Win32::System::SystemInformation::{GetTickCount, GetTickCount64};
@@ -867,44 +866,6 @@ fn reg_set_dw(key: &str, name: &str, v: u32) {
         let _ = RegSetKeyValueW(HKEY_CURRENT_USER, pc(&k), pc(&n), REG_DWORD.0, Some(&v as *const _ as *const c_void), 4);
     }
 }
-fn ssid() -> String {
-    unsafe {
-        let (mut ver, mut h) = (0u32, HANDLE::default());
-        if WlanOpenHandle(2, None, &mut ver, &mut h) != 0 {
-            return String::new();
-        }
-        let mut r = String::new();
-        let mut conectado = false;
-        let mut list: *mut WLAN_INTERFACE_INFO_LIST = std::ptr::null_mut();
-        if WlanEnumInterfaces(h, None, &mut list) == 0 && !list.is_null() {
-            let items = std::slice::from_raw_parts((*list).InterfaceInfo.as_ptr(), (*list).dwNumberOfItems as usize);
-            for info in items {
-                if !r.is_empty() {
-                    break;
-                }
-                if info.isState != wlan_interface_state_connected {
-                    continue;
-                }
-                conectado = true;
-                let (mut sz, mut ca) = (0u32, std::ptr::null_mut::<c_void>());
-                if WlanQueryInterface(h, &info.InterfaceGuid, wlan_intf_opcode_current_connection, None, &mut sz, &mut ca, None) == 0 && !ca.is_null() {
-                    if sz as usize >= std::mem::size_of::<WLAN_CONNECTION_ATTRIBUTES>() {
-                        let s = &(*(ca as *const WLAN_CONNECTION_ATTRIBUTES)).wlanAssociationAttributes.dot11Ssid;
-                        let len = (s.uSSIDLength as usize).min(s.ucSSID.len());
-                        r = String::from_utf8_lossy(&s.ucSSID[..len]).into_owned();
-                    }
-                    WlanFreeMemory(ca);
-                }
-            }
-            WlanFreeMemory(list as *const c_void);
-        }
-        WlanCloseHandle(h, None);
-        if r.is_empty() && conectado {
-            r = tr("Conectado");
-        }
-        r
-    }
-}
 fn endpoint() -> Option<IAudioEndpointVolume> {
     unsafe {
         let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
@@ -1392,7 +1353,7 @@ fn read_fast_agora() {
         with_st(estado_exemplo);
         return;
     }
-    let s = ssid();
+    let s = menubar::nome_wifi();
     let (mut vol, mut mute) = (0.0, false);
     if let Some(v) = endpoint() {
         unsafe {
