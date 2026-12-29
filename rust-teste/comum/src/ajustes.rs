@@ -377,29 +377,16 @@ pub fn ler_padrao() -> BTreeMap<String, String> {
     caminho_padrao().and_then(|p| ler(&p).ok()).unwrap_or_default()
 }
 /// Ajustes > Aparência > Cor de destaque em RGB; None no azul e no multicor (cada lugar fica com o próprio azul).
-/// Lida do arquivo no máximo a cada 2 s: os menus pedem a cor a cada quadro
 pub fn destaque_rgb() -> Option<(f32, f32, f32)> {
-    destaque_cache().1
+    let nome = crate::aparencia::atual(false).destaque;
+    if nome == "azul" {
+        return None;
+    }
+    destaque_hex(nome, crate::app2d::dark()).map(rgb_destaque)
 }
-/// (nome do destaque, cor do destaque) lidos no máximo a cada 2 s, com o tema claro/escuro da mesma leitura: os menus
-/// pedem a cor a cada quadro, então nem o arquivo nem o registro são lidos aqui fora da janela de 2 s
-fn destaque_cache() -> (String, Option<(f32, f32, f32)>) {
-    type Cache = Option<(std::time::Instant, String, Option<(f32, f32, f32)>)>;
-    static C: std::sync::Mutex<Cache> = std::sync::Mutex::new(None);
-    if let Ok(g) = C.lock() {
-        if let Some((t, n, v)) = g.as_ref() {
-            if t.elapsed().as_secs() < 2 {
-                return (n.clone(), *v);
-            }
-        }
-    }
-    let escuro = crate::app2d::dark();
-    let d = setting("destaque", "azul");
-    let v = if d == "azul" { None } else { destaque_hex(&d, escuro) }.map(|c| (((c >> 16) & 255) as f32 / 255.0, ((c >> 8) & 255) as f32 / 255.0, (c & 255) as f32 / 255.0));
-    if let Ok(mut g) = C.lock() {
-        *g = Some((std::time::Instant::now(), d.clone(), v));
-    }
-    (d, v)
+
+fn rgb_destaque(c: u32) -> (f32, f32, f32) {
+    (((c >> 16) & 255) as f32 / 255.0, ((c >> 8) & 255) as f32 / 255.0, (c & 255) as f32 / 255.0)
 }
 /// as cores de destaque do macOS 15 (o controlAccentColor lido no Sequoia, em sRGB): nome, tema claro, tema escuro. No
 /// escuro o vermelho, o roxo e o amarelo ficam mais vivos e o grafite mais escuro; a lavanda não existe no Mac
@@ -450,11 +437,11 @@ pub fn selecao_hex(nome: &str, escuro: bool) -> Option<u32> {
 }
 /// o fundo do item escolhido nos menus do Sequoia; o azul continua com o tom de sempre dos menus
 pub fn destaque_menu_rgb(escuro: bool) -> Option<(f32, f32, f32)> {
-    let rgb = |c: u32| (((c >> 16) & 255) as f32 / 255.0, ((c >> 8) & 255) as f32 / 255.0, (c & 255) as f32 / 255.0);
-    // destaque_cache guarda a leitura do arquivo (os menus pedem a cor a cada quadro)
-    let (nome, v) = destaque_cache();
-    v?;
-    selecao_hex(&nome, escuro).map(rgb).or(v)
+    let nome = crate::aparencia::atual(false).destaque;
+    if nome == "azul" {
+        return None;
+    }
+    selecao_hex(nome, escuro).or_else(|| destaque_hex(nome, escuro)).map(rgb_destaque)
 }
 /// a cor de destaque do tema: no Golden Gate os tons Claro/Escuro do macOS 27 (crate::accent_rgb), nos outros destaque_hex
 pub fn destaque_tema(nome: &str, escuro: bool, golden: bool) -> Option<u32> {

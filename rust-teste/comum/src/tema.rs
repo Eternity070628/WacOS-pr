@@ -42,6 +42,68 @@ pub fn system1() -> bool {
     crate::semaforo::system1()
 }
 
+/// Segue a preferência dos apps do Windows. O Shell, o app2d, as sombras
+/// e os Ajustes usam o mesmo aviso do Registro. Se KEY_NOTIFY não estiver
+/// disponível, tenta de novo sem consultar o Registro a cada controle.
+pub fn windows_escuro() -> bool {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use std::sync::Mutex;
+    use windows::core::w;
+    use windows::Win32::Foundation::{HANDLE, WAIT_TIMEOUT};
+    use windows::Win32::System::Registry::*;
+    use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
+
+    struct Aviso {
+        chave: isize,
+        evento: OwnedHandle,
+    }
+    impl Drop for Aviso {
+        fn drop(&mut self) {
+            unsafe { let _ = RegCloseKey(HKEY(self.chave as _)); }
+        }
+    }
+    const CAMINHO: windows::core::PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+    fn ouvir() -> Option<Aviso> {
+        unsafe {
+            let h = CreateEventW(None, false, false, None).ok()?;
+            let evento = OwnedHandle::from_raw_handle(h.0);
+            let mut k = HKEY::default();
+            RegOpenKeyExW(HKEY_CURRENT_USER, CAMINHO, 0, KEY_NOTIFY, &mut k).ok().ok()?;
+            let aviso = Aviso { chave: k.0 as isize, evento };
+            RegNotifyChangeKeyValue(k, false, REG_NOTIFY_CHANGE_LAST_SET | REG_NOTIFY_THREAD_AGNOSTIC, h, true).ok().ok()?;
+            Some(aviso)
+        }
+    }
+
+    struct TemaWindows {
+        aviso: Option<Aviso>,
+        leitura: std::time::Instant,
+        escuro: bool,
+    }
+    static CACHE: Mutex<Option<TemaWindows>> = Mutex::new(None);
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(t) = cache.as_ref() {
+        let atual = match &t.aviso {
+            Some(a) => unsafe { WaitForSingleObject(HANDLE(a.evento.as_raw_handle()), 0) == WAIT_TIMEOUT },
+            None => t.leitura.elapsed().as_millis() < 500,
+        };
+        if atual {
+            return t.escuro;
+        }
+    }
+    // Armar antes da consulta para não perder uma mudança entre as duas.
+    let aviso = ouvir();
+    let mut valor = 1u32;
+    let mut tamanho = 4u32;
+    let ok = unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, CAMINHO, w!("AppsUseLightTheme"), RRF_RT_REG_DWORD, None,
+            Some(&mut valor as *mut u32 as _), Some(&mut tamanho)).is_ok()
+    };
+    let escuro = if ok { valor == 0 } else { cache.as_ref().is_some_and(|t| t.escuro) };
+    *cache = Some(TemaWindows { aviso: if ok { aviso } else { None }, leitura: std::time::Instant::now(), escuro });
+    escuro
+}
+
 /// a mensagem que vai para todas as janelas quando o tema muda
 pub fn msg() -> u32 {
     crate::util::reg_msg("WacOSTemaMudou")

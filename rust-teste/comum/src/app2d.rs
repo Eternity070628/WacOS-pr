@@ -18,7 +18,6 @@ use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Registry::*;
 use windows::Win32::System::Time::*;
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Shell::*;
@@ -51,7 +50,6 @@ pub struct Estado {
     foto_br: Option<ID2D1SolidColorBrush>,
     foto_bmp: Option<IWICBitmap>,
     foto_path: Option<Option<String>>,
-    tema_teste: Option<i32>,
     pub field: Field,
     field_brush: HBRUSH,
     tint: Option<Option<(f32, f32, f32)>>,
@@ -76,7 +74,6 @@ static S: Global<Estado> = Global::new(Estado {
     foto_br: None,
     foto_bmp: None,
     foto_path: None,
-    tema_teste: None,
     field: Field { h: HWND(std::ptr::null_mut()), old: 0, font: HFONT(std::ptr::null_mut()), done: None, ending: false },
     field_brush: HBRUSH(std::ptr::null_mut()),
     tint: None,
@@ -167,7 +164,8 @@ pub fn update_family() {
 
 /// --tema claro|escuro (teste)
 pub fn tema_teste() -> i32 {
-    *s().tema_teste.get_or_insert_with(|| match arg_valor("--tema").as_deref() {
+    static TEMA: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
+    *TEMA.get_or_init(|| match arg_valor("--tema").as_deref() {
         Some("escuro") => 1,
         Some("claro") => 0,
         _ => -1,
@@ -178,20 +176,7 @@ pub fn dark() -> bool {
     if t >= 0 {
         return t == 1;
     }
-    let mut v: u32 = 1;
-    let mut cb = 4u32;
-    unsafe {
-        let _ = RegGetValueW(
-            HKEY_CURRENT_USER,
-            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
-            w!("AppsUseLightTheme"),
-            RRF_RT_REG_DWORD,
-            None,
-            Some(&mut v as *mut u32 as *mut c_void),
-            Some(&mut cb),
-        );
-    }
-    v == 0
+    crate::tema::windows_escuro()
 }
 pub fn sc() -> f32 {
     let d = unsafe { GetDpiForWindow(wnd()) } as f32;
@@ -1353,7 +1338,7 @@ pub fn show(h: HWND, cmd: SHOW_WINDOW_CMD) {
 
 // ---- barra lateral tingida pelo papel de parede
 pub fn tint_on() -> bool {
-    crate::ajustes::ler_padrao().get("tingir_janelas").map(|v| v != "0").unwrap_or(true)
+    !crate::aparencia::atual(false).sem_tinta
 }
 pub fn wallpaper_average() -> Option<(f32, f32, f32)> {
     unsafe {
@@ -1460,6 +1445,7 @@ pub fn ao_trocar_tema(f: fn()) {
     s().ao_tema = Some(f);
 }
 fn trocou_tema() {
+    s().tint = None;
     update_family();
     if let Some(f) = s().ao_tema {
         f();

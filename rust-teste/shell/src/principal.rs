@@ -2522,9 +2522,6 @@ fn auto_appearance() {
         let _ = SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, WPARAM(0), LPARAM(w!("ImmersiveColorSet").0 as isize), SMTO_ABORTIFHUNG, 200, None);
     });
 }
-fn reg_msg(n: &str) -> u32 {
-    unsafe { RegisterWindowMessageW(pc(&wz(n))) }
-}
 /// Alt+` no teclado japonês/coreano/chinês liga e desliga o IME: lá fica com o Windows
 fn ime_usa_alt_crase() -> bool {
     unsafe {

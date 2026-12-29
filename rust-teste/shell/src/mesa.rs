@@ -6244,9 +6244,9 @@ struct PapelW {
     ver: usize,
     sinal: String,
     montando: bool,
-    conferido: u32,
+    conferido: Option<u32>,
 }
-static PAPEL_W: Mutex<PapelW> = Mutex::new(PapelW { px: Vec::new(), w: 0, h: 0, ver: 0, sinal: String::new(), montando: false, conferido: 0 });
+static PAPEL_W: Mutex<PapelW> = Mutex::new(PapelW { px: Vec::new(), w: 0, h: 0, ver: 0, sinal: String::new(), montando: false, conferido: None });
 fn papel_do_windows(key: &mut usize) -> Option<(RECT, Option<(i32, i32, Vec<u8>)>)> {
     let tela = unsafe {
         let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
@@ -6259,8 +6259,8 @@ fn papel_do_windows(key: &mut usize) -> Option<(RECT, Option<(i32, i32, Vec<u8>)
     let agora = unsafe { comum::windows::Win32::System::SystemInformation::GetTickCount() };
     {
         let mut p = PAPEL_W.lock().unwrap();
-        if (p.conferido == 0 || agora.wrapping_sub(p.conferido) > 3000) && !p.montando {
-            p.conferido = agora | 1;
+        if p.conferido.is_none_or(|t| agora.wrapping_sub(t) > 3000) && !p.montando {
+            p.conferido = Some(agora);
             p.montando = true;
             std::thread::spawn(move || {
                 unsafe {

@@ -229,15 +229,28 @@ pub mod mat {
 /// RegisterWindowMessageW com cache por nome
 pub fn reg_msg(nome: &str) -> u32 {
     use std::collections::HashMap;
-    static CACHE: crate::Global<Option<HashMap<String, u32>>> = crate::Global::new(None);
-    let m = CACHE.get().get_or_insert_with(HashMap::new);
-    if let Some(v) = m.get(nome) {
-        return *v;
+    // Também chamado pelas threads das janelas auxiliares. Não manter o
+    // empréstimo do mapa durante a chamada ao Windows, nem memorizar falhas.
+    thread_local! {
+        static CACHE: std::cell::RefCell<HashMap<String, u32>> = std::cell::RefCell::new(HashMap::new());
     }
-    let t = wz(nome);
-    let v = unsafe { windows::Win32::UI::WindowsAndMessaging::RegisterWindowMessageW(pc(&t)) };
-    m.insert(nome.to_string(), v);
+    if let Some(id) = CACHE.with(|c| c.borrow().get(nome).copied()) {
+        return id;
+    }
+    let v = unsafe { windows::Win32::UI::WindowsAndMessaging::RegisterWindowMessageW(pc(&wz(nome))) };
+    if v != 0 {
+        CACHE.with(|c| c.borrow_mut().insert(nome.to_owned(), v));
+    }
     v
+}
+
+#[test]
+fn registered_messages_are_consistent_across_ui_threads() {
+    let msg = || reg_msg("WacOSTemaMudou");
+    let id = msg();
+    assert_ne!(id, 0);
+    assert_eq!(msg(), id);
+    assert_eq!(std::thread::spawn(msg).join().unwrap(), id);
 }
 
 /// FindWindowW(classe, NULL)

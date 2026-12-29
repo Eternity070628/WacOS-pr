@@ -27,7 +27,6 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Registry::*;
 use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
 use windows::Win32::System::WinRT::Composition::*;
 use windows::Win32::System::WinRT::Graphics::Direct2D::*;
@@ -838,9 +837,7 @@ impl Shadow {
         let (mut sigma, mut amount, mut dy) = (if active { 20.0 } else { 16.0 } * scale, if active { 0.55 } else { 0.44 }, if active { 16.0 } else { 12.0 } * scale);
         if self.radius_dip > 0.0 {
             // Tahoe: medido no macOS 26 (guia, seções 51 e 61; blur CSS = 2σ); tema escuro dos apps lido do registro
-            let (mut light, mut cb) = (1u32, 4u32);
-            let _ = RegGetValueW(HKEY_CURRENT_USER, w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"), w!("AppsUseLightTheme"), RRF_RT_REG_DWORD, None, Some(&mut light as *mut _ as *mut _), Some(&mut cb));
-            let dk = light == 0;
+            let dk = crate::tema::windows_escuro();
             if active {
                 (sigma, amount, dy) = (if dk { 19.5 } else { 20.0 } * scale, if dk { 0.69 } else { 0.43 }, if dk { 18.0 } else { 17.0 } * scale);
             } else {

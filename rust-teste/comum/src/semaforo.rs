@@ -4,9 +4,9 @@
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
-use windows::Win32::System::SystemInformation::GetTickCount;
+use std::sync::atomic::{AtomicU8, Ordering};
 
-use crate::{col, ell, linear, radial, rf, Cor, Global, Ponto};
+use crate::{col, ell, linear, radial, rf, Cor, Ponto};
 
 static MAC27_2X: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mac27_2x.bin"));
 static MAC27_1X: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mac27_1x.bin"));
@@ -28,67 +28,52 @@ pub struct Estado {
     pub system1: bool,
 }
 
-struct Cache {
-    st: Estado,
-    ultimo_check: u32,
-    escrita: Option<std::time::SystemTime>,
-}
-static C: Global<Cache> = Global::new(Cache { st: Estado { grafite: false, aqua: false, liquid: false, leopard: false, system1: false }, ultimo_check: 0, escrita: None });
-
-fn reler(c: &mut Cache) {
-    let Some(p) = crate::ajustes::caminho_padrao() else { return };
-    let Ok(meta) = std::fs::metadata(&p) else { return };
-    let mt = meta.modified().ok();
-    if mt.is_some() && mt == c.escrita {
-        return;
-    }
-    c.escrita = mt;
-    let Ok(m) = crate::ajustes::ler(&p) else { return };
-    let v = |k: &str| m.get(k).map(String::as_str).unwrap_or("");
-    let liquid = v("liquid_glass").starts_with('1');
-    let golden = v("golden_gate").starts_with('1');
-    let leo = v("leopard").starts_with('1');
-    let s1 = v("system1").starts_with('1') && !liquid;
-    c.st = Estado { grafite: v("destaque").starts_with("grafite"), aqua: liquid && golden, liquid, leopard: leo && !liquid && !s1, system1: s1 };
-}
-
-static FORCADO: Global<Option<Estado>> = Global::new(None);
+// O modo foto tem prioridade sobre a DLL, e nenhum dos dois depende do disco.
+static FORCADO: AtomicU8 = AtomicU8::new(0);
 /// SEMAFORO_SEM_ESPERA do C++ (a DLL das janelas, que roda na thread da janela dos outros programas): o tema vem de
 /// fora (uma thread dela relê o arquivo) e ler() nunca espera o disco. Bits: 1 ligado, 2 grafite, 4 aqua, 8 liquid,
 /// 16 leopard, 32 system1.
-static EXTERNO: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+static EXTERNO: AtomicU8 = AtomicU8::new(0);
+impl Estado {
+    fn bits(self) -> u8 {
+        1 | (self.grafite as u8) << 1 | (self.aqua as u8) << 2 | (self.liquid as u8) << 3
+            | (self.leopard as u8) << 4 | (self.system1 as u8) << 5
+    }
+
+    fn dos_bits(b: u8) -> Option<Self> {
+        (b & 1 != 0).then_some(Self {
+            grafite: b & 2 != 0, aqua: b & 4 != 0, liquid: b & 8 != 0,
+            leopard: b & 16 != 0, system1: b & 32 != 0,
+        })
+    }
+}
+
 pub fn definir_externo(e: Estado) {
-    let b = 1 | (e.grafite as u8) << 1 | (e.aqua as u8) << 2 | (e.liquid as u8) << 3 | (e.leopard as u8) << 4 | (e.system1 as u8) << 5;
-    EXTERNO.store(b, std::sync::atomic::Ordering::SeqCst);
+    EXTERNO.store(e.bits(), Ordering::Relaxed);
 }
 /// lê o ajustes.txt agora (quem chama está fora da interface: a thread da DLL)
 pub fn ler_do_arquivo() -> Estado {
-    let mut c = Cache { st: Estado::default(), ultimo_check: 0, escrita: None };
-    reler(&mut c);
-    c.st
+    crate::aparencia::do_arquivo()
 }
 /// Modo foto (--foto --tema=...): o tema fica fixo na memória, sem olhar o ajustes.txt da pessoa
 pub fn forcar(e: Estado) {
-    *FORCADO.get() = Some(e);
+    FORCADO.store(e.bits(), Ordering::Relaxed);
 }
 /// Ler(force): relê no máximo a cada 500 ms (ou já, com force)
 pub fn ler(force: bool) -> Estado {
-    if let Some(e) = *FORCADO.get() {
-        return e;
-    }
-    let b = EXTERNO.load(std::sync::atomic::Ordering::SeqCst);
-    if b & 1 != 0 {
-        return Estado { grafite: b & 2 != 0, aqua: b & 4 != 0, liquid: b & 8 != 0, leopard: b & 16 != 0, system1: b & 32 != 0 };
-    }
-    let c = C.get();
-    let agora = unsafe { GetTickCount() };
-    if c.ultimo_check != 0 && agora.wrapping_sub(c.ultimo_check) < 500 && !force {
-        return c.st;
-    }
-    c.ultimo_check = agora | 1;
-    reler(c);
-    c.st
+    Estado::dos_bits(FORCADO.load(Ordering::Relaxed))
+        .or_else(|| Estado::dos_bits(EXTERNO.load(Ordering::Relaxed)))
+        .unwrap_or_else(|| crate::aparencia::atual(force).tema)
 }
+
+#[test]
+fn overrides_include_the_all_off_theme() {
+    assert!(Estado::dos_bits(0).is_none());
+    for b in (1..64).step_by(2) {
+        assert_eq!(Estado::dos_bits(b).unwrap().bits(), b);
+    }
+}
+
 pub fn grafite() -> bool {
     ler(false).grafite
 }
@@ -108,19 +93,8 @@ pub fn system1() -> bool {
 /// semaforos_direita=1 no ajustes.txt do Shell: os três botões da janela no canto DIREITO da barra, na ordem do
 /// Windows (minimizar, ampliar, fechar), com o fechar na ponta. Vale nos apps do próprio WacOS (que desenham a barra)
 /// e na barra da WacOSWindow.dll. Lido do arquivo no máximo a cada 500 ms: o desenho chama isto a cada quadro.
-static DIR: Global<(u32, bool)> = Global::new((0, false));
 pub fn direita() -> bool {
-    let c = DIR.get();
-    let agora = unsafe { GetTickCount() };
-    if c.0 != 0 && agora.wrapping_sub(c.0) < 500 {
-        return c.1;
-    }
-    let v = crate::ajustes::caminho_padrao()
-        .and_then(|p| crate::ajustes::ler(&p).ok())
-        .and_then(|m| m.get("semaforos_direita").map(|s| s.starts_with('1')))
-        .unwrap_or(false);
-    *c = (agora | 1, v);
-    v
+    crate::aparencia::atual(false).direita
 }
 /// centro (pt) do botão k (0 vermelho/fechar, 1 amarelo/minimizar, 2 verde/ampliar) numa barra de `largura` pt: na
 /// posição do projeto, x0 + k * passo; com semaforos_direita=1, espelhado da borda direita (o fechar na ponta, o verde

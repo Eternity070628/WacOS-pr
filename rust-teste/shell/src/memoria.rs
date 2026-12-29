@@ -55,8 +55,8 @@ struct S {
     ev: HWINEVENTHOOK,
     level: i32,
     last_force_quit: u32,
-    /// a última limpeza por pressão (GetTickCount | 1; 0 = nenhuma)
-    ultima_limpeza: u32,
+    /// a última limpeza por pressão
+    ultima_limpeza: Option<u32>,
     last_helpers: u32,
     started_at: u32,
     ticks: u32,
@@ -70,8 +70,8 @@ struct S {
     /// memória de vídeo e privada do Shell logo depois da última soltura (MB; 0 = ainda não medida)
     piso_gpu: f64,
     piso_priv: f64,
-    /// a última soltura da memória da GPU (GetTickCount | 1; 0 = nenhuma)
-    ultima_soltura: u32,
+    /// a última soltura da memória da GPU
+    ultima_soltura: Option<u32>,
     solturas: u32,
 }
 static SS: Global<Option<S>> = Global::new(None);
@@ -365,7 +365,7 @@ fn soltar_tick(now: u32) {
     st.piso_gpu = st.piso_gpu.min(gpu);
     st.piso_priv = st.piso_priv.min(privada);
     let subiu = (gpu - st.piso_gpu).max((privada - st.piso_priv) / 2.0);
-    let desde = if st.ultima_soltura == 0 { u32::MAX } else { now.wrapping_sub(st.ultima_soltura) };
+    let desde = st.ultima_soltura.map_or(u32::MAX, |t| now.wrapping_sub(t));
     if desde < 6000 || subiu < 24.0 {
         return;
     }
@@ -375,7 +375,7 @@ fn soltar_tick(now: u32) {
     }
     ui::soltar_gpu();
     let (gpu2, priv2) = (ui::gpu_uso_mb().unwrap_or(gpu), privada_mb());
-    st.ultima_soltura = now | 1;
+    st.ultima_soltura = Some(now);
     st.solturas += 1;
     // o piso novo é o que ficou (o que o Shell precisa de verdade para o que está aberto)
     st.piso_gpu = gpu2;
@@ -750,9 +750,9 @@ unsafe extern "system" fn tick(_: HWND, _: u32, _: usize, _: u32) {
         log!("memoria: pressão {} (disponível {:.0}%, commit {:.0}%)", nome_nivel(p.nivel), p.livre * 100.0, p.commit * 100.0);
         // no máximo uma limpeza por minuto, a não ser quando a pressão chega a crítica (fe4fdb7: 3 limpezas num minuto
         // com a pressão indo e voltando)
-        if p.nivel > st.level && (p.nivel == 2 || st.ultima_limpeza == 0 || now.wrapping_sub(st.ultima_limpeza) >= 60000) {
+        if p.nivel > st.level && (p.nivel == 2 || st.ultima_limpeza.is_none_or(|t| now.wrapping_sub(t) >= 60000)) {
             purge(if p.nivel == 2 { "pressão crítica" } else { "pressão alta" });
-            st.ultima_limpeza = now | 1;
+            st.ultima_limpeza = Some(now);
         }
         // a janela "sem memória de aplicativos" (Forçar Encerrar no modo de memória) só com aviso_memoria=1: o usuário
         // pediu para desligar (27/11/2026); a limpeza da memória (purge) continua

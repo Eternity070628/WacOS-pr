@@ -865,11 +865,7 @@ fn read_dark() -> bool {
             if modo_foto() {
                 return FOTO_ESCURO.load(Ordering::Relaxed);
             }
-            let (mut v, mut cb) = (1u32, 4u32);
-            unsafe {
-                let _ = RegGetValueW(HKEY_CURRENT_USER, w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"), w!("AppsUseLightTheme"), RRF_RT_REG_DWORD, None, Some(&mut v as *mut u32 as *mut c_void), Some(&mut cb));
-            }
-            v == 0
+            comum::tema::windows_escuro()
         }
     }
 }

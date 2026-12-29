@@ -9,7 +9,7 @@
 
 use std::ffi::c_void;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use comum::windows::core::*;
@@ -27,8 +27,7 @@ use comum::windows::Win32::Graphics::Gdi::*;
 use comum::windows::Win32::Graphics::Imaging::*;
 use comum::windows::Win32::System::Com::*;
 use comum::windows::Win32::System::LibraryLoader::*;
-use comum::windows::Win32::System::Registry::*;
-use comum::windows::Win32::System::SystemInformation::GetTickCount;
+use comum::windows::Win32::System::SystemInformation::{GetTickCount, GetTickCount64};
 use comum::windows::Win32::System::Threading::*;
 use comum::windows::Win32::UI::HiDpi::GetDpiForWindow;
 use comum::windows::Win32::UI::Shell::*;
@@ -83,46 +82,10 @@ pub fn init() -> bool {
                 }
             }
         }
-        log!("fontes: carregadas em {} ms (fora da interface)", GetTickCount() - t0);
+        log!("fontes: carregadas em {} ms (fora da interface)", GetTickCount().wrapping_sub(t0));
         let _ = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END);
     });
     true
-}
-/// tema escuro do Windows, relido só quando a chave muda (aviso do Registro)
-fn tema_do_windows_escuro() -> bool {
-    struct T {
-        k: isize,
-        mudou: isize,
-        pronto: bool,
-        escuro: bool,
-    }
-    static ST: Mutex<Option<T>> = Mutex::new(None);
-    unsafe {
-        let mut g = ST.lock().unwrap();
-        if let Some(t) = g.as_ref() {
-            if t.pronto && (t.mudou == 0 || WaitForSingleObject(HANDLE(t.mudou as *mut c_void), 0) != WAIT_OBJECT_0) {
-                return t.escuro;
-            }
-        }
-        if g.is_none() {
-            let mut k = HKEY::default();
-            let ok = RegOpenKeyExW(HKEY_CURRENT_USER, w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"), 0, KEY_QUERY_VALUE | KEY_NOTIFY, &mut k).is_ok();
-            let mudou = if ok { CreateEventW(None, false, false, PCWSTR::null()).unwrap_or_default() } else { HANDLE::default() };
-            *g = Some(T { k: if ok { k.0 as isize } else { 0 }, mudou: mudou.0 as isize, pronto: false, escuro: false });
-        }
-        let t = g.as_mut().unwrap();
-        if t.k != 0 {
-            let k = HKEY(t.k as *mut c_void);
-            if t.mudou != 0 {
-                let _ = RegNotifyChangeKeyValue(k, false, REG_NOTIFY_CHANGE_LAST_SET | REG_NOTIFY_THREAD_AGNOSTIC, HANDLE(t.mudou as *mut c_void), true);
-            }
-            let (mut v, mut cb) = (1u32, 4u32);
-            let _ = RegGetValueW(k, PCWSTR::null(), w!("AppsUseLightTheme"), RRF_RT_REG_DWORD, None, Some(&mut v as *mut u32 as *mut c_void), Some(&mut cb));
-            t.escuro = v == 0;
-        }
-        t.pronto = true;
-        t.escuro
-    }
 }
 /// ajuste "tema": auto (segue o Windows), claro ou escuro
 pub fn dark() -> bool {
@@ -132,7 +95,7 @@ pub fn dark() -> bool {
     match shell::setting("tema", "auto").as_str() {
         "claro" => false,
         "escuro" => true,
-        _ => tema_do_windows_escuro(),
+        _ => comum::tema::windows_escuro(),
     }
 }
 pub fn scale(h: HWND) -> f32 {
@@ -571,7 +534,7 @@ pub fn gpu_end_sujo(s: &mut GpuSurface, sujo: Option<RECT>) {
             }
         }
         g.dc.SetTarget(None);
-        ULTIMO_DESENHO.store(GetTickCount() | 1, Ordering::Relaxed);
+        ULTIMO_DESENHO.store(GetTickCount64(), Ordering::Relaxed);
         diag::quadro_termina(s.hwnd);
         if caiu {
             abortar_sem_desenho(s);
@@ -647,7 +610,7 @@ pub fn gpu_end(s: &mut GpuSurface) {
             }
         }
         g.dc.SetTarget(None);
-        ULTIMO_DESENHO.store(GetTickCount() | 1, Ordering::Relaxed);
+        ULTIMO_DESENHO.store(GetTickCount64(), Ordering::Relaxed);
         diag::quadro_termina(s.hwnd);
         if caiu {
             abortar_sem_desenho(s);
@@ -837,14 +800,26 @@ pub mod diag {
         log!("diag memória: vídeo {:.0} MB, privada {:.0} MB; 10 s: {}", m.0, m.1, if t.is_empty() { "nada mudou".into() } else { t.join("; ") });
     }
 }
-/// quando a GPU desenhou pela última vez (GetTickCount | 1; 0 = nunca): memoria.rs só solta a memória com o Shell parado
-static ULTIMO_DESENHO: AtomicU32 = AtomicU32::new(0);
+/// A limpeza da GPU precisa distinguir "nunca" do tique zero. Arredondar
+/// um tique par para o seguinte fazia uma pintura nova parecer ociosa.
+static ULTIMO_DESENHO: AtomicU64 = AtomicU64::new(u64::MAX);
+fn tempo_parado(ultimo: u64, agora: u64) -> u32 {
+    if ultimo == u64::MAX { u32::MAX } else { agora.saturating_sub(ultimo).min(u32::MAX as u64) as u32 }
+}
 pub fn ms_desde_o_ultimo_desenho() -> u32 {
-    match ULTIMO_DESENHO.load(Ordering::Relaxed) {
-        0 => u32::MAX,
-        t => unsafe { GetTickCount() }.wrapping_sub(t),
+    tempo_parado(ULTIMO_DESENHO.load(Ordering::Relaxed), unsafe { GetTickCount64() })
+}
+
+#[test]
+fn fresh_frame_does_not_look_idle() {
+    assert_eq!(tempo_parado(u64::MAX, 0), u32::MAX);
+    for t in [0, 42, 43, u32::MAX as u64] {
+        assert_eq!(tempo_parado(t, t), 0);
+        assert_eq!(tempo_parado(t, t + 2499), 2499);
+        assert_eq!(tempo_parado(t, t + 2500), 2500);
     }
 }
+
 /// memória de vídeo local que o Shell usa agora (MB), pelo adaptador do dispositivo do processo
 pub fn gpu_uso_mb() -> Option<f64> {
     let d = comum::gpu::compartilhado()?;

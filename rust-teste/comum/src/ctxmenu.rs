@@ -161,8 +161,7 @@ fn fade_ms() -> i32 {
     ((FADE_MS.load(Ordering::SeqCst) as f32) / crate::liquido::velocidade()).round() as i32
 }
 static DEMO: Global<bool> = Global::new(false);
-static GLASS: Global<Glass> = Global::new(Glass { liquid: false, golden: false, leopard: false, system1: false, alpha: None });
-static GLASS_SET: Global<bool> = Global::new(false);
+static GLASS: std::sync::RwLock<Option<Glass>> = std::sync::RwLock::new(None);
 static PLAIN_NEXT: Global<bool> = Global::new(false);
 static PLAIN: Global<bool> = Global::new(false);
 static ABOVE_NEXT: Global<bool> = Global::new(false);
@@ -212,8 +211,7 @@ fn ensure_init() {
     *FONT.get() = font;
 }
 pub fn set_glass(g: Glass) {
-    *GLASS.get() = g;
-    *GLASS_SET.get() = true;
+    *GLASS.write().unwrap_or_else(|e| e.into_inner()) = Some(g);
 }
 /// o próximo menu sai sem ícones automáticos (o menu do Dock, que no Mac não tem)
 pub fn plain_next() {
@@ -231,53 +229,34 @@ pub fn extra_next(items: Vec<Item>) {
 
 // ---------------------------------------------------------------------------- tema (Tahoe, Golden Gate, Leopard)
 
-static FILE_THEME: Mutex<(u32, bool, bool, bool, bool)> = Mutex::new((0, false, false, false, false));
-/// Tema Tahoe ligado (liquid_glass=1 no ajustes.txt). O Shell avisa pelo set_glass; os outros apps leem o arquivo, no
-/// máximo a cada 2 s.
+// O Shell e o Safari podem substituir o material dos menus. Nos demais
+// apps vale o mesmo tema dos botões, inclusive no modo foto.
+fn vidro_menu() -> Glass {
+    let definido = *GLASS.read().unwrap_or_else(|e| e.into_inner());
+    definido.unwrap_or_else(|| {
+        let e = semaforo::ler(false);
+        Glass { liquid: e.liquid, golden: e.aqua, leopard: e.leopard, system1: e.system1, alpha: None }
+    })
+}
+
 fn tahoe() -> bool {
-    if *GLASS_SET.get() {
-        return GLASS.get().liquid;
-    }
-    let mut t = FILE_THEME.lock().unwrap();
-    let now = unsafe { GetTickCount() };
-    if t.0 != 0 && now.wrapping_sub(t.0) < 2000 {
-        return t.1;
-    }
-    t.0 = now | 1;
-    let m = ajustes::ler_padrao();
-    if let Some(v) = m.get("liquid_glass") {
-        t.1 = v == "1";
-    }
-    if let Some(v) = m.get("golden_gate") {
-        t.2 = v == "1";
-    }
-    if let Some(v) = m.get("leopard") {
-        t.3 = v == "1";
-    }
-    t.4 = m.get("system1").is_some_and(|v| v == "1");
-    t.1
+    vidro_menu().liquid
 }
-/// macOS 27 Golden Gate: linhas de 24, separador de 11, 5,5 de folga e de recuo do destaque, destaque com canto 7, menu
-/// com canto 11, texto a 16 da borda (41 com símbolo) e símbolo só em Ajustes…
 fn golden() -> bool {
-    let t = tahoe();
-    t && if *GLASS_SET.get() { GLASS.get().golden } else { FILE_THEME.lock().unwrap().2 }
+    let g = vidro_menu();
+    g.liquid && g.golden
 }
-/// macOS Sequoia (sem o Liquid Glass e sem o Leopard): as medidas do menu da barra tiradas de um print do Sequoia
-/// (a 2x) e conferidas no macOS 15: linha de 22, separador de 11 com o fio de 1 pt a 14,5 das bordas, texto a 15 (a 24
-/// com a coluna do visto), atalho e seta a 16 da direita, menu com canto 6
 fn sequoia() -> bool {
-    !tahoe() && !leopard() && !system1()
+    let g = vidro_menu();
+    !g.liquid && !g.leopard && !g.system1
 }
-/// System 1 (sem o Liquid Glass): o menu de 1984 em 1 bit — caixa branca, borda preta, sombra seca e inversão
 fn system1() -> bool {
-    let t = tahoe();
-    !t && if *GLASS_SET.get() { GLASS.get().system1 } else { FILE_THEME.lock().unwrap().4 }
+    let g = vidro_menu();
+    !g.liquid && g.system1
 }
-/// Mac OS X Leopard (sem o Liquid Glass): menus brancos translúcidos e o item escolhido num degradê azul
 fn leopard() -> bool {
-    let t = tahoe();
-    !t && !system1() && if *GLASS_SET.get() { GLASS.get().leopard } else { FILE_THEME.lock().unwrap().3 }
+    let g = vidro_menu();
+    !g.liquid && !g.system1 && g.leopard
 }
 fn golden_icon(l: &str) -> bool {
     ["Ajustes", "Settings", "System Settings", "Preferências", "Preferences", "Sobre Este", "About This", "App Store", "Microsoft Store"].iter().any(|k| l.starts_with(k))
@@ -1977,7 +1956,7 @@ unsafe fn paint_body(rt: &ID2D1RenderTarget, l: &Level, dk: bool, begin: bool, c
     if tahoe() {
         bg = if dk { col(0.165, 0.165, 0.172, 0.85) } else { col(0.96, 0.96, 0.965, 0.77) };
     }
-    if let Some(a) = GLASS.get().alpha {
+    if let Some(a) = vidro_menu().alpha {
         bg.a = a(bg.a);
     }
     // macOS 27 Golden Gate: o menu de contexto é vidro fosco (leitoso)
