@@ -15,6 +15,7 @@ pub mod versao;
 pub mod associacoes; // os apps do WacOS em "Abrir com" e em Aplicativos padrão do Windows
 pub mod ajustes;
 pub mod arquivo;
+pub mod fila_ui;
 mod aparencia;
 pub mod ampliacao;
 pub mod barravideo;

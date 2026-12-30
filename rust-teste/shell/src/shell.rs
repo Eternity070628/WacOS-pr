@@ -787,28 +787,16 @@ pub fn abrir_finder(args: &str) {
 // rodar na thread da interface (pela janela de mensagens): o resultado de um trabalho feito numa thread
 pub const WM_NA_INTERFACE: u32 = WM_APP + 60;
 static MSG_WND: AtomicIsize = AtomicIsize::new(0);
+pub(crate) static FILA_UI: comum::fila_ui::FilaUi = comum::fila_ui::FilaUi::nova(WM_NA_INTERFACE);
 pub fn set_msg_wnd(h: HWND) {
+    FILA_UI.conectar(h);
     MSG_WND.store(h.0 as isize, Ordering::Relaxed);
 }
 pub fn msg_wnd() -> HWND {
     HWND(MSG_WND.load(Ordering::Relaxed) as *mut c_void)
 }
-pub type Tarefa = Box<dyn FnOnce() + Send>;
-pub fn na_interface(f: Tarefa) {
-    let h = msg_wnd();
-    let p = Box::into_raw(Box::new(f));
-    unsafe {
-        if h.0.is_null() || PostMessageW(h, WM_NA_INTERFACE, WPARAM(0), LPARAM(p as isize)).is_err() {
-            drop(Box::from_raw(p));
-        }
-    }
-}
-/// a mensagem WM_NA_INTERFACE chegou: roda
-pub fn roda_na_interface(l: LPARAM) {
-    if l.0 != 0 {
-        let f = unsafe { Box::from_raw(l.0 as *mut Tarefa) };
-        f();
-    }
+pub fn na_interface(f: comum::fila_ui::Tarefa) {
+    FILA_UI.postar(f);
 }
 
 #[cfg(test)]

@@ -2871,7 +2871,7 @@ fn ajustes_mudaram() {
 }
 unsafe extern "system" fn msg_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
     if m == shell::WM_NA_INTERFACE {
-        shell::roda_na_interface(l);
+        shell::FILA_UI.executar_uma();
         return LRESULT(0);
     }
     if let Some(r) = menus::vidro_msg(m, w_, l) {
@@ -3902,6 +3902,7 @@ pub fn rodar(args: &[String]) -> i32 {
                 }
             }
         }
+        shell::FILA_UI.conectar(HWND::default());
         let _ = WTSUnRegisterSessionNotification(g_msg);
         restore();
         let _ = DeregisterShellHookWindow(g_msg);

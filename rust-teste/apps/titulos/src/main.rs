@@ -35,10 +35,10 @@ mod shell {
 
     use comum::windows::Win32::Foundation::*;
     use comum::windows::Win32::UI::WindowsAndMessaging::*;
-    use comum::Global;
+    use comum::fila_ui::{FilaUi, Tarefa};
 
     pub const WM_NA_INTERFACE: u32 = WM_APP + 60;
-    pub static UI: Global<isize> = Global::new(0);
+    pub static UI: FilaUi = FilaUi::nova(WM_NA_INTERFACE);
     static LOG: Mutex<Option<std::fs::File>> = Mutex::new(None);
 
     pub fn dir() -> String {
@@ -59,16 +59,8 @@ mod shell {
     }
     /// sem gravar no ajustes.txt (aqui só se lê): o aviso da tabela de ganchos cheia fica só no log
     pub fn set_setting(_key: &str, _value: &str) {}
-    pub type Tarefa = Box<dyn FnOnce() + Send>;
-    /// como no Shell: o resultado de uma thread volta para a thread das janelas
     pub fn na_interface(f: Tarefa) {
-        let h = HWND(*UI.get() as *mut _);
-        let p = Box::into_raw(Box::new(f));
-        unsafe {
-            if h.0.is_null() || PostMessageW(h, WM_NA_INTERFACE, WPARAM(0), LPARAM(p as isize)).is_err() {
-                drop(Box::from_raw(p));
-            }
-        }
+        UI.postar(f);
     }
 }
 /// sem a notificação do Shell: só o log
@@ -86,10 +78,7 @@ unsafe extern "system" fn on_foreground(_: HWINEVENTHOOK, _: u32, h: HWND, obj: 
 unsafe extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
     match m {
         shell::WM_NA_INTERFACE => {
-            if l.0 != 0 {
-                let f = Box::from_raw(l.0 as *mut shell::Tarefa);
-                f();
-            }
+            shell::UI.executar_uma();
             LRESULT(0)
         }
         WM_TIMER if w_.0 == 1 => {
@@ -105,6 +94,7 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESU
             LRESULT(0)
         }
         WM_DESTROY => {
+            shell::UI.conectar(HWND::default());
             PostQuitMessage(0);
             LRESULT(0)
         }
@@ -133,7 +123,7 @@ fn main() {
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc_), hInstance: hi, lpszClassName: w!("WacOSBarrasDeTitulo"), ..Default::default() });
         // janela comum escondida (não "message-only"): o Shell e o --sair a acham pelo FindWindow
         let Ok(wnd) = CreateWindowExW(WS_EX_TOOLWINDOW, w!("WacOSBarrasDeTitulo"), w!("WacOS Title Bars"), WS_POPUP, 0, 0, 0, 0, None, None, hi, None) else { return };
-        *shell::UI.get() = wnd.0 as isize;
+        shell::UI.conectar(wnd);
         if shell::setting("janelas_mac", "1") != "1" {
             log!("janelas_mac=0 no ajustes.txt: nada a fazer");
         }
