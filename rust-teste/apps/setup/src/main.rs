@@ -111,8 +111,8 @@ fn leaf(p: &str) -> String {
     p.rfind('\\').map(|i| p[i + 1..].to_string()).unwrap_or(p.to_string())
 }
 fn ext_of(p: &str) -> String {
-    let l = leaf(p);
-    l.rfind('.').map(|i| l[i..].to_lowercase()).unwrap_or_default()
+    let name = p.rsplit(['/', '\\']).next().unwrap_or_default();
+    name.rfind('.').map(|i| name[i..].to_lowercase()).unwrap_or_default()
 }
 fn mk_dirs(p: &str) {
     let _ = std::fs::create_dir_all(p);
@@ -645,12 +645,10 @@ fn is_excluded_bin_path(path: &str, excluded: &[String]) -> bool {
     if excluded.is_empty() {
         return false;
     }
-    let dir = parent(path);
-    if !leaf(&dir).eq_ignore_ascii_case("bin") {
-        return false;
-    }
-    let name = leaf(path).to_lowercase();
-    excluded.iter().any(|e| e == &name)
+    let mut components = path.rsplit(['/', '\\']);
+    let name = components.next().unwrap_or_default();
+    components.next().is_some_and(|dir| dir.eq_ignore_ascii_case("bin"))
+        && excluded.iter().any(|exe| exe.eq_ignore_ascii_case(name))
 }
 const OUR_PROCS: [&str; 25] = [
     "WacOSFinder.exe", "WacOSSettings.exe", "WacOSActivityMonitor.exe", "WacOSTerminal.exe", "WacOSCalculator.exe", "WacOSNotes.exe", "WacOSScreenshot.exe", "WacOSWindow32Host.exe", "WacOSPreview.exe", "WacOSArchiveUtility.exe", "WacOSReminders.exe", "WacOSCalendar.exe", "WacOSTextEdit.exe", "WacOSClock.exe",
@@ -856,32 +854,34 @@ fn update_file_pairs(src: &str, dest: &str, excluded: &[String]) -> Vec<(String,
             pairs.push((from, format!("{dest}\\tools\\{d}")));
         }
     }
-    let mut seen = Vec::new();
-    pairs.retain(|(_, to)| {
-        let key = to.to_lowercase();
-        if seen.contains(&key) {
-            false
-        } else {
-            seen.push(key);
-            true
-        }
-    });
     pairs
+}
+
+/// Mantenha a primeira origem de cada destino. O host antigo também
+/// precisa de backup quando não consta no novo pacote.
+fn update_targets(pairs: &mut Vec<(String, String)>, legacy: String) -> Vec<String> {
+    let mut seen = std::collections::HashSet::with_capacity(pairs.len() + 1);
+    pairs.retain(|(_, to)| seen.insert(to.to_lowercase()));
+    let mut targets: Vec<_> = pairs.iter().map(|(_, to)| to.clone()).collect();
+    if !seen.contains(&legacy.to_lowercase()) {
+        targets.push(legacy);
+    }
+    targets
 }
 struct UpdateBackup {
     dir: String,
     files: Vec<(String, Option<String>)>,
 }
 impl UpdateBackup {
-    fn create(targets: &[String]) -> std::result::Result<Self, String> {
+    fn create(targets: Vec<String>) -> std::result::Result<Self, String> {
         let id = unsafe { comum::windows::Win32::System::SystemInformation::GetTickCount64() };
         let dir = format!("{}\\wacos-update-backup-{id}-{}", env("TEMP"), unsafe { GetCurrentProcessId() });
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let mut files = Vec::new();
-        for (i, path) in targets.iter().enumerate() {
-            let backup = if exists(path) {
+        let mut files = Vec::with_capacity(targets.len());
+        for (i, path) in targets.into_iter().enumerate() {
+            let backup = if exists(&path) {
                 let backup = format!("{dir}\\{i:08}.bak");
-                if let Err(e) = std::fs::copy(path, &backup) {
+                if let Err(e) = std::fs::copy(&path, &backup) {
                     let _ = std::fs::remove_dir_all(&dir);
                     return Err(e.to_string());
                 }
@@ -889,7 +889,7 @@ impl UpdateBackup {
             } else {
                 None
             };
-            files.push((path.clone(), backup));
+            files.push((path, backup));
         }
         Ok(Self { dir, files })
     }
@@ -2126,6 +2126,21 @@ mod tests {
         assert_eq!(size, 203658407);
     }
     #[test]
+    fn update_plan_preserves_first_source_order_and_backs_up_legacy_host_once() {
+        let mut pairs: Vec<(String, String)> = [
+            ("first", "Ícones/A.png"), ("second", "bin/Host.exe"), ("duplicate", "ícones/a.PNG")
+        ].map(|(from, to)| (from.into(), to.into())).to_vec();
+        assert_eq!(super::update_targets(&mut pairs, "bin/host.exe".into()), ["Ícones/A.png", "bin/Host.exe"]);
+        assert_eq!(pairs.len(), 2);
+        assert_eq!(pairs[0].0, "first");
+        assert_eq!(super::update_targets(&mut pairs, "legacy.exe".into()), ["Ícones/A.png", "bin/Host.exe", "legacy.exe"]);
+        let excluded = ["wacosnotes.exe".to_owned()];
+        assert!(is_excluded_bin_path("C:/root/BIN/WacOSNotes.exe", &excluded));
+        assert!(!is_excluded_bin_path("C:/root/bin/data/WacOSNotes.exe", &excluded));
+        assert!(!is_excluded_bin_path("C:/root/otherbin/WacOSNotes.exe", &excluded));
+    }
+
+    #[test]
     fn selective_full_mode_modo_txt_roundtrip_and_filtering() {
         let mut apps: Vec<AppInfo> = APP_LIST.iter().map(|(exe, name)| AppInfo { exe, name, on: true }).collect();
         assert_eq!(format_modo_txt(Mode::Full, false, &apps), "completo\r\n");
@@ -2248,15 +2263,9 @@ fn apply_update(root: &str) -> bool {
         return false;
     }
     let excluded = parse_modo_excluded_exes(&read_text(&format!("{dest}\\modo.txt")));
-    let pairs = update_file_pairs(root, &dest, &excluded);
-    let mut targets: Vec<String> = pairs.iter().map(|(_, to)| to.clone()).collect();
-    targets.push(format!("{dest}\\bin\\WacOSWindow32Host.exe"));
-    let mut seen = Vec::new();
-    targets.retain(|to| {
-        let key = to.to_lowercase();
-        if seen.contains(&key) { false } else { seen.push(key); true }
-    });
-    let backups = match UpdateBackup::create(&targets) {
+    let mut pairs = update_file_pairs(root, &dest, &excluded);
+    let targets = update_targets(&mut pairs, format!("{dest}\\bin\\WacOSWindow32Host.exe"));
+    let backups = match UpdateBackup::create(targets) {
         Ok(x) => x,
         Err(_) => {
             fail(&t("Não foi possível guardar uma cópia dos arquivos atuais. A instalação não foi alterada.", "Could not back up the current files. The installation was not changed."));
