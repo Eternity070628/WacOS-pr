@@ -275,6 +275,19 @@ fn scan_dir(pastas: &mut Pastas, dir: &str, out: &mut Vec<ItemF>, shots_only: bo
     });
 }
 
+fn scan_roots(pics: &str, vids: &str, desk: &str) -> Vec<ItemF> {
+    let mut v = Vec::new();
+    let mut pastas = Pastas::default();
+    // Se uma biblioteca fica dentro da outra, visite a interna primeiro.
+    // Assim ambas têm os seis níveis completos, sem repetir os arquivos.
+    let roots = if std::path::Path::new(vids).starts_with(pics) { [vids, pics] } else { [pics, vids] };
+    for root in roots {
+        scan_dir(&mut pastas, root, &mut v, false);
+    }
+    scan_dir(&mut pastas, desk, &mut v, true);
+    v
+}
+
 fn scan() {
     let h = wnd().0 as usize;
     std::thread::spawn(move || unsafe {
@@ -289,11 +302,7 @@ fn scan() {
                 .unwrap_or_default()
         };
         let (pics, vids, desk) = (known(&FOLDERID_Pictures), known(&FOLDERID_Videos), known(&FOLDERID_Desktop));
-        let mut v = Vec::new();
-        let mut pastas = Pastas::default();
-        scan_dir(&mut pastas, &pics, &mut v, false);
-        scan_dir(&mut pastas, &vids, &mut v, false);
-        scan_dir(&mut pastas, &desk, &mut v, true);
+        let mut v = scan_roots(&pics, &vids, &desk);
         if com {
             CoUninitialize();
         }
@@ -323,6 +332,25 @@ fn biblioteca_respeita_raizes_independentes_e_somente_capturas_na_mesa() {
     assert_eq!(out.len(), 3);
     assert!(out[1].video && out[2].shot);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn bibliotecas_aninhadas_mantem_seu_proprio_limite_de_profundidade() {
+    let dir = std::env::temp_dir().join(format!("wacos-raizes-{}", std::process::id()));
+    let inner = dir.join("a/b/c/d/e/f");
+    let child = inner.join("clipes");
+    std::fs::create_dir_all(&child).unwrap();
+    for p in [dir.join("a.png"), inner.join("b.jpg"), child.join("c.mp4")] {
+        std::fs::write(p, []).unwrap();
+    }
+    let (outer, inner) = (dir.to_str().unwrap(), inner.to_str().unwrap());
+    let mut resultados = Vec::new();
+    for (pics, vids) in [(outer, inner), (inner, outer)] {
+        let v = scan_roots(pics, vids, "");
+        resultados.push((v.len(), v.iter().filter(|item| item.video).count()));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(resultados, [(3, 1), (3, 1)]);
 }
 
 fn load_fav() {

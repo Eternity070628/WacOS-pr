@@ -7,11 +7,8 @@ use std::process::Command;
 #[test]
 fn foto_liquida_termina_depois_de_gravar_e_sinaliza_erros() {
     // O erro ocorria ao encerrar o processo, depois de salvar um PNG válido.
-    let agora = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap();
-    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("foto-{}-{}", std::process::id(), agora.as_nanos()));
+    let agora = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("foto-{}-{}", std::process::id(), agora.as_nanos()));
     fs::create_dir(&dir).unwrap();
     let shell = dir.join("Shell");
     fs::create_dir(&shell).unwrap();
@@ -37,11 +34,7 @@ fn foto_liquida_termina_depois_de_gravar_e_sinaliza_erros() {
     }
     // Abertura para gravar negada, mas remoção permitida. Uma falha ao
     // abrir a saída não pode apagar uma foto que já existia.
-    let leitor = fs::OpenOptions::new()
-        .read(true)
-        .share_mode((FILE_SHARE_READ | FILE_SHARE_DELETE).0)
-        .open(&foto)
-        .unwrap();
+    let leitor = fs::OpenOptions::new().read(true).share_mode((FILE_SHARE_READ | FILE_SHARE_DELETE).0).open(&foto).unwrap();
     let err = render("--foto-sombra", "barra.png");
     assert_eq!(err.status.code(), Some(1), "{err:?}");
     drop(leitor);
