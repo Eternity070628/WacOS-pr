@@ -256,20 +256,9 @@ pub fn rodar(out: &str, args: &[String]) -> Result<()> {
     };
     desenhar();
     if let Some(n) = val(args, "--medir=").and_then(|v| v.parse::<usize>().ok()) {
-        let dc = ui::foto().unwrap().dc.clone();
-        let mut v: Vec<f64> = Vec::new();
-        for _ in 0..n.max(1) {
-            let t = crate::anim::now();
-            desenhar();
-            unsafe {
-                let _ = dc.Flush(None, None);
-            }
-            v.push(crate::anim::now() - t);
-        }
-        v.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        let q = |f: f64| v[((v.len() - 1) as f64 * f).round() as usize];
+        let n = n.max(1);
         let painel = val(args, "--painel=").unwrap_or("(só barra e Dock)");
-        let mut linha = format!("{painel}\t{}\tmin {:.2} ms\tmediana {:.2} ms\tp95 {:.2} ms", v.len(), q(0.0), q(0.5), q(0.95));
+        let mut linha = format!("{painel}\t{n}\t{}", medir(&dc, n, desenhar)?);
         // só o desenho de novo (sem refazer a lista de apps, a busca etc.), nos painéis que sabem
         let repinta: Option<fn()> = match painel.split(':').next().unwrap_or("") {
             "central" | "espelhar" => Some(crate::central::foto_repinta),
@@ -279,21 +268,70 @@ pub fn rodar(out: &str, args: &[String]) -> Result<()> {
             _ => None,
         };
         if let Some(f) = repinta {
-            let mut r: Vec<f64> = Vec::new();
-            for _ in 0..n.max(1) {
-                let t = crate::anim::now();
-                f();
-                unsafe {
-                    let _ = dc.Flush(None, None);
-                }
-                r.push(crate::anim::now() - t);
-            }
-            r.sort_by(|a, b| a.partial_cmp(b).unwrap());
-            let q = |f: f64| r[((r.len() - 1) as f64 * f).round() as usize];
-            linha += &format!("\trepintar: min {:.2} ms\tmediana {:.2} ms\tp95 {:.2} ms", q(0.0), q(0.5), q(0.95));
+            linha += &format!("\trepintar: {}", medir(&dc, n, f)?);
         }
         linha += "\r\n";
         let _ = std::fs::write(format!("{out}.medir.txt"), linha);
     }
     ui::foto_end(out)
+}
+
+// Na tela WIC o Flush sozinho não encerra o lote. Em capturas longas o
+// trabalho se acumulava até foto_end. Preserve a medição (desenho + Flush)
+// e libere o lote entre amostras, inclusive na repintura isolada.
+fn medir(dc: &ID2D1DeviceContext, n: usize, desenhar: impl Fn()) -> Result<String> {
+    let mut tempos = Vec::new();
+    for _ in 0..n {
+        let t = crate::anim::now();
+        desenhar();
+        unsafe {
+            dc.Flush(None, None)?;
+            tempos.push(crate::anim::now() - t);
+            dc.EndDraw(None, None)?;
+            dc.BeginDraw();
+        }
+    }
+    tempos.sort_by(f64::total_cmp);
+    let q = |f: f64| tempos[((tempos.len() - 1) as f64 * f).round() as usize];
+    Ok(format!("min {:.2} ms\tmediana {:.2} ms\tp95 {:.2} ms", q(0.0), q(0.5), q(0.95)))
+}
+
+#[test]
+fn medir_fecha_cada_lote_e_deixa_a_foto_pronta_para_continuar() {
+    use comum::windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+    use comum::windows::Win32::Graphics::Imaging::*;
+
+    unsafe {
+        let ci = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        {
+            let d2d: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None).unwrap();
+            let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).unwrap();
+            let bmp = wic.CreateBitmap(2, 1, &GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad).unwrap();
+            let props = D2D1_RENDER_TARGET_PROPERTIES {
+                r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+                pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+                dpiX: 96.0, dpiY: 96.0, ..Default::default()
+            };
+            let dc: ID2D1DeviceContext = d2d.CreateWicBitmapRenderTarget(&bmp, &props).unwrap().cast().unwrap();
+            let tinta = dc.CreateSolidColorBrush(&col(0.0, 0.0, 1.0, 1.0), None).unwrap();
+            let vezes = std::cell::Cell::new(0);
+            dc.BeginDraw();
+            dc.Clear(Some(&col(1.0, 0.0, 0.0, 1.0)));
+            for n in [1, 3] {
+                let linha = medir(&dc, n, || {
+                    vezes.set(vezes.get() + 1);
+                    dc.FillRectangle(&rf(1.0, 0.0, 2.0, 1.0), &tinta);
+                }).unwrap();
+                assert!(linha.contains("\tmediana ") && linha.contains("\tp95 "));
+            }
+            assert_eq!(vezes.get(), 4);
+            dc.EndDraw(None, None).unwrap();
+            let mut pixels = [0u8; 8];
+            bmp.CopyPixels(std::ptr::null(), 8, &mut pixels).unwrap();
+            assert_eq!(pixels, [0, 0, 255, 255, 255, 0, 0, 255]);
+        }
+        if ci.is_ok() {
+            CoUninitialize();
+        }
+    }
 }
