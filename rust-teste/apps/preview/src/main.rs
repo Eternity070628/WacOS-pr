@@ -597,12 +597,52 @@ fn pode_largar() -> bool {
         _ => true,
     }
 }
+/// Encontre o vizinho na ordem natural do Explorer sem ordenar a pasta.
+/// Guarde apenas o melhor candidato e a outra ponta para dar a volta.
+fn natural_neighbor(current: &str, forward: bool, files: impl Iterator<Item = String>) -> Option<String> {
+    let pivot = wz(current);
+    let folded = current.to_lowercase();
+    let mut found = false;
+    let mut next: Option<(String, Vec<u16>)> = None;
+    let mut wrap: Option<(String, Vec<u16>)> = None;
+    let before = |a: &[u16], b: &[u16]| unsafe {
+        let order = StrCmpLogicalW(pc(a), pc(b));
+        if forward { order < 0 } else { order > 0 }
+    };
+    for name in files {
+        if name.eq_ignore_ascii_case(current) || (!name.is_ascii() && name.to_lowercase() == folded) {
+            found = true;
+            continue;
+        }
+        let key = wz(&name);
+        let best = if before(&pivot, &key) { &mut next } else { &mut wrap };
+        if best.as_ref().is_none_or(|(_, old)| before(&key, old)) {
+            *best = Some((name, key));
+        }
+    }
+    if !found {
+        return None;
+    }
+    next.or(wrap).map(|(name, _)| name)
+}
+
+#[test]
+fn vizinho_em_ordem_natural_com_volta_e_arquivo_ausente() {
+    let items = || ["foto10.png", "foto2.png", "foto1.png"].into_iter().map(str::to_string);
+    assert_eq!(natural_neighbor("Foto2.png", true, items()).as_deref(), Some("foto10.png"));
+    assert_eq!(natural_neighbor("foto10.png", true, items()).as_deref(), Some("foto1.png"));
+    assert_eq!(natural_neighbor("foto1.png", false, items()).as_deref(), Some("foto10.png"));
+    assert_eq!(natural_neighbor("foto10.png", false, items()).as_deref(), Some("foto2.png"));
+    assert_eq!(natural_neighbor("outro.png", true, items()), None);
+    assert_eq!(natural_neighbor("foto10.png", true, items().take(1)), None);
+}
+
 fn neighbor(dir: i32) {
     if a().pdf || a().path.is_empty() {
         return;
     }
-    let cur = a().path.to_lowercase();
     if !a().list.is_empty() {
+        let cur = a().path.to_lowercase();
         if let Some(i) = a().list.iter().position(|x| x.to_lowercase() == cur) {
             let n = a().list.len() as i32;
             if n > 1 {
@@ -616,17 +656,9 @@ fn neighbor(dir: i32) {
     }
     let Some(folder) = std::path::Path::new(&a().path).parent().map(|p| p.to_path_buf()) else { return };
     let Ok(rd) = std::fs::read_dir(&folder) else { return };
-    let mut files: Vec<String> = rd.flatten().filter(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false)).map(|e| e.path().to_string_lossy().to_string()).filter(|p| is_image(p)).collect();
-    files.sort_by(|x, y| {
-        let (wx, wy) = (wz(x), wz(y));
-        unsafe { StrCmpLogicalW(pc(&wx), pc(&wy)).cmp(&0) }
-    });
-    let Some(i) = files.iter().position(|x| x.to_lowercase() == cur) else { return };
-    if files.len() < 2 {
-        return;
-    }
-    let n = files.len() as i32;
-    let p = files[((i as i32 + dir + n) % n) as usize].clone();
+    let files = rd.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .map(|e| e.path().to_string_lossy().into_owned()).filter(|p| is_image(p));
+    let Some(p) = natural_neighbor(&a().path, dir > 0, files) else { return };
     if pode_largar() {
         open(&p);
     }

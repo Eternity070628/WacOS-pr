@@ -219,20 +219,48 @@ fn snap(s: &mut Shot) -> bool {
     }
 }
 fn crop(s: &Img, r: RECT) -> Img {
-    let l = r.left.clamp(0, s.w);
-    let rr_ = r.right.clamp(0, s.w);
-    let t = r.top.clamp(0, s.h);
-    let b = r.bottom.clamp(0, s.h);
-    let (w_, h) = (rr_ - l, b - t);
-    if w_ <= 0 || h <= 0 {
-        return Img { alpha: s.alpha, ..Default::default() };
+    let vazio = || Img { alpha: s.alpha, ..Default::default() };
+    if s.w <= 0 || s.h <= 0 {
+        return vazio();
     }
-    let mut px = vec![0u8; (w_ * h * 4) as usize];
-    for y in 0..h as usize {
-        let src = ((t as usize + y) * s.w as usize + l as usize) * 4;
-        px[y * w_ as usize * 4..(y + 1) * w_ as usize * 4].copy_from_slice(&s.px[src..src + w_ as usize * 4]);
+    let left = r.left.max(0);
+    let top = r.top.max(0);
+    let right = r.right.min(s.w);
+    let bottom = r.bottom.min(s.h);
+    if right <= left || bottom <= top {
+        return vazio();
     }
-    Img { w: w_, h, px, alpha: s.alpha }
+    let Some(stride) = (s.w as usize).checked_mul(4) else { return vazio() };
+    if s.px.len() / stride < s.h as usize {
+        return vazio();
+    }
+    let (w, h) = (right - left, bottom - top);
+    let rows = &s.px[top as usize * stride..bottom as usize * stride];
+    let px = if w == s.w {
+        rows.to_vec()
+    } else {
+        let range = left as usize * 4..right as usize * 4;
+        let mut out = Vec::with_capacity(range.len() * h as usize);
+        for row in rows.chunks_exact(stride) {
+            out.extend_from_slice(&row[range.clone()]);
+        }
+        out
+    };
+    Img { w, h, px, alpha: s.alpha }
+}
+
+#[test]
+fn recorte_limita_as_bordas_e_rejeita_linhas_incompletas() {
+    let mut img = Img { w: 3, h: 2, px: (0..24).collect(), alpha: true };
+    let r = RECT { left: 1, top: -1, right: 4, bottom: 2 };
+    let clipped = crop(&img, r);
+    assert_eq!((clipped.w, clipped.h, clipped.alpha), (2, 2, true));
+    assert_eq!(clipped.px, [&img.px[4..12], &img.px[16..]].concat());
+    assert_eq!(crop(&img, RECT { top: 1, left: 0, ..r }).px, img.px[12..]);
+    img.px.pop();
+    assert!(crop(&img, r).px.is_empty());
+    img.w = -1;
+    assert!(crop(&img, r).px.is_empty());
 }
 /// o ponteiro do mouse (opção "Mostrar Ponteiro do Mouse") por cima de uma imagem opaca
 fn draw_pointer(im: &mut Img, origin: POINT, c: HCURSOR, p: POINT) {

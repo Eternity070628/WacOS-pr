@@ -38,6 +38,7 @@ pub mod liquido_gpu; // o vidro do rust-glass pela GPU (glass.wgsl em HLSL)
 pub fn liquido_mola(t: f32, response: f32, damping: f32) -> f32 {
     liquido::mola_de_0_a_1(t, response, damping)
 }
+pub mod midia;
 pub mod movimento; // molas analíticas (duracao/bounce) no modelo do liquid-rust / SwiftUI
 pub mod gpu;
 pub mod icones_online;

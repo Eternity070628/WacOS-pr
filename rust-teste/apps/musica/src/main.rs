@@ -18,7 +18,6 @@ use comum::windows::Win32::Foundation::*;
 use comum::windows::Win32::Graphics::Direct2D::*;
 use comum::windows::Win32::Graphics::DirectWrite::*;
 use comum::windows::Win32::Storage::EnhancedStorage::*;
-use comum::windows::Win32::Storage::FileSystem::*;
 use comum::windows::Win32::System::Com::*;
 use comum::windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use comum::windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -126,7 +125,7 @@ fn read_song(path: &str) -> Song {
 fn scan() {
     let h = wnd().0 as usize;
     std::thread::spawn(move || unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let com = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
         let root = SHGetKnownFolderPath(&FOLDERID_Music, KNOWN_FOLDER_FLAG(0), None).map(|p| {
             let s = from_pcwstr(PCWSTR(p.0));
             CoTaskMemFree(Some(p.0 as *const _));
@@ -134,32 +133,20 @@ fn scan() {
         });
         let mut v = Vec::new();
         if let Ok(root) = root {
-            let mut dirs = vec![std::path::PathBuf::from(root)];
-            while let Some(d) = dirs.pop() {
-                let Ok(rd) = std::fs::read_dir(&d) else { continue };
-                for e in rd.flatten() {
-                    let nome = e.file_name().to_string_lossy().into_owned();
-                    let Ok(md) = e.metadata() else { continue };
-                    use std::os::windows::fs::MetadataExt;
-                    let at = md.file_attributes();
-                    if nome.starts_with('.') || at & (FILE_ATTRIBUTE_HIDDEN.0 | FILE_ATTRIBUTE_SYSTEM.0) != 0 {
-                        continue;
-                    }
-                    if md.is_dir() {
-                        dirs.push(e.path());
-                        continue;
-                    }
-                    let x = e.path().extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
-                    if !eh_audio(&x) {
-                        continue;
-                    }
-                    let mut s = read_song(&e.path().to_string_lossy());
+            use std::os::windows::fs::MetadataExt;
+            midia::Pastas::default().visitar(std::path::Path::new(&root), usize::MAX, |path, md| {
+                let Some(ext) = path.extension().and_then(|s| s.to_str()) else { return };
+                if eh_audio(&ext.to_ascii_lowercase()) {
+                    let mut s = read_song(&path.to_string_lossy());
                     s.added = md.creation_time();
                     v.push(s);
                 }
-            }
+            });
         }
-        v.sort_by_key(|s| s.title.to_lowercase());
+        if com {
+            CoUninitialize();
+        }
+        v.sort_by_cached_key(|s| s.title.to_lowercase());
         let p = Box::into_raw(Box::new(v));
         if PostMessageW(HWND(h as *mut _), WM_SCAN, WPARAM(0), LPARAM(p as isize)).is_err() {
             drop(Box::from_raw(p));
@@ -260,6 +247,9 @@ fn embaralha(q: &mut [usize], first: usize) {
     }
 }
 fn play_from(list: &[usize], mut start: usize) {
+    if start >= list.len() {
+        return;
+    }
     a().queue = list.to_vec();
     a().orig = list.to_vec();
     if a().shuffle && !list.is_empty() {
@@ -336,14 +326,11 @@ fn play_file(path: &str) {
     };
     let dir = |p: &str| p.rsplit_once('\\').map(|(d, _)| d.to_lowercase()).unwrap_or_default();
     let d0 = dir(path);
-    let mut q: Vec<usize> = (0..a().songs.len()).filter(|&i| dir(&a().songs[i].path) == d0).collect();
-    let mut start = q.iter().position(|&i| i == idx).unwrap_or(usize::MAX);
-    if start == usize::MAX {
-        q = vec![idx];
-        start = 0;
-    }
-    a().queue = q;
-    play_index(start as i32);
+    let q: Vec<usize> = (0..a().songs.len()).filter(|&i| dir(&a().songs[i].path) == d0).collect();
+    let Some(start) = q.iter().position(|&i| i == idx) else { return };
+    // A restauração do aleatório sempre pertence à fila atual, inclusive
+    // quando duas pastas consecutivas têm o mesmo número de músicas.
+    play_from(&q, start);
 }
 fn session() -> Option<MediaPlaybackSession> {
     a().player.as_ref()?.PlaybackSession().ok()
@@ -365,37 +352,72 @@ fn mmss(s: f64) -> String {
 }
 
 // ---- listas
-fn matches(x: &str) -> bool {
-    a().search.is_empty() || x.to_lowercase().contains(&a().search.to_lowercase())
+fn matches(x: &str, q: &str) -> bool {
+    q.is_empty() || x.to_lowercase().contains(q)
 }
 fn albums() -> Vec<String> {
-    let mut v: Vec<String> = a()
-        .songs
-        .iter()
-        .filter(|s| (a().artist_sel.is_empty() || s.artist == a().artist_sel) && (matches(&s.album) || matches(&s.artist)))
-        .map(|s| s.album.clone())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    v.sort();
-    v
+    let app = a();
+    let q = app.search.to_lowercase();
+    app.songs.iter()
+        .filter(|s| (app.artist_sel.is_empty() || s.artist == app.artist_sel) && (matches(&s.album, &q) || matches(&s.artist, &q)))
+        .map(|s| &s.album)
+        .collect::<BTreeSet<_>>().into_iter().cloned().collect()
 }
 fn artists() -> Vec<String> {
-    a().songs.iter().filter(|s| matches(&s.artist)).map(|s| s.artist.clone()).collect::<BTreeSet<_>>().into_iter().collect()
+    let app = a();
+    let q = app.search.to_lowercase();
+    app.songs.iter().filter(|s| matches(&s.artist, &q)).map(|s| &s.artist).collect::<BTreeSet<_>>().into_iter().cloned().collect()
 }
+
+// Uma tradução por índice antigo, compartilhada pelas duas ordens de reprodução.
+fn merge_library(app: &mut App, mut scanned: Vec<Song>) {
+    if !app.songs.is_empty() {
+        let mut paths = HashMap::with_capacity(scanned.len());
+        for (i, song) in scanned.iter().enumerate() {
+            paths.entry(song.path.to_ascii_lowercase()).or_insert(i);
+        }
+        let map: Vec<_> = app.songs.drain(..).map(|song| {
+            *paths.entry(song.path.to_ascii_lowercase()).or_insert_with(|| {
+                scanned.push(song);
+                scanned.len() - 1
+            })
+        }).collect();
+        for queue in [&mut app.queue, &mut app.orig] {
+            queue.retain_mut(|i| {
+                let Some(&new) = map.get(*i) else { return false };
+                *i = new;
+                true
+            });
+        }
+    }
+    app.songs = scanned;
+    app.scanning = false;
+}
+
+#[test]
+fn biblioteca_reindexa_as_duas_filas_e_preserva_arquivos_externos() {
+    let song = |path: &str| Song { path: path.to_string(), ..Default::default() };
+    let mut app = App { songs: vec![song("A"), song("extra"), song("B")], queue: vec![2, 0, 1], orig: vec![0, 1, 2], ..Default::default() };
+    merge_library(&mut app, vec![song("b"), song("c"), song("a")]);
+    assert_eq!(app.queue, [0, 2, 3]);
+    assert_eq!(app.orig, [2, 3, 0]);
+    assert_eq!(app.songs[3].path, "extra");
+}
+
 fn build_rows() {
     let a = a();
+    let q = a.search.to_lowercase();
     let mut rows: Vec<usize> = (0..a.songs.len())
         .filter(|&i| {
             let s = &a.songs[i];
             !(a.view == 1 && !a.artist_sel.is_empty() && s.artist != a.artist_sel)
                 && !(a.view == 2 && !a.album_sel.is_empty() && s.album != a.album_sel)
-                && (matches(&s.title) || matches(&s.artist) || matches(&s.album))
+                && (matches(&s.title, &q) || matches(&s.artist, &q) || matches(&s.album, &q))
         })
         .collect();
     if a.sort_by != 0 && (a.view == 3 || a.view == 0) {
         let k = a.sort_by;
-        rows.sort_by_key(|&i| {
+        rows.sort_by_cached_key(|&i| {
             let s = &a.songs[i];
             match k {
                 1 => s.title.to_lowercase(),
@@ -752,9 +774,12 @@ fn set_volume(v: f32) {
 fn slide(kind: i32, r: &RectF, x: f32) {
     if kind == 7 {
         set_volume((x - r.left - 4.0) / (r.right - r.left - 8.0));
-    } else if len_secs() > 0.0 {
-        let f = ((x - r.left) / (r.right - r.left)) as f64;
-        seek(f.clamp(0.0, 1.0) * len_secs());
+    } else if r.right > r.left {
+        let len = len_secs();
+        if len > 0.0 {
+            let f = ((x - r.left) / (r.right - r.left)) as f64;
+            seek(media_seek_position(f.clamp(0.0, 1.0) * len, len));
+        }
     }
 }
 
@@ -782,20 +807,8 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 return LRESULT(0);
             }
             WM_SCAN => {
-                let mut nv = *Box::from_raw(l.0 as *mut Vec<Song>);
-                let caminhos = |v: &[usize]| -> Vec<String> { v.iter().map(|&i| a().songs[i].path.clone()).collect() };
-                // as duas filas guardam índices da lista antiga (a ordem de antes do aleatório também)
-                let (qp, op) = (caminhos(&a().queue), caminhos(&a().orig));
-                for s in &a().songs {
-                    if !nv.iter().any(|n| n.path.eq_ignore_ascii_case(&s.path)) {
-                        nv.push(s.clone());
-                    }
-                }
-                a().songs = nv;
-                let indices = |v: &[String]| -> Vec<usize> { v.iter().filter_map(|p| a().songs.iter().position(|s| s.path.eq_ignore_ascii_case(p))).collect() };
-                a().queue = indices(&qp);
-                a().orig = indices(&op);
-                a().scanning = false;
+                let nv = *Box::from_raw(l.0 as *mut Vec<Song>);
+                merge_library(a(), nv);
                 build_rows();
                 invalidate();
                 return LRESULT(0);
@@ -905,7 +918,8 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                             }
                         }
                         3 => {
-                            a.album_sel = albums()[ht.arg as usize].clone();
+                            let Some(album) = albums().into_iter().nth(ht.arg as usize) else { continue };
+                            a.album_sel = album;
                             a.scroll = 0.0;
                             a.sel_row = -1;
                             build_rows();
@@ -915,7 +929,8 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                             }
                         }
                         4 => {
-                            a.artist_sel = artists()[ht.arg as usize].clone();
+                            let Some(artist) = artists().into_iter().nth(ht.arg as usize) else { continue };
+                            a.artist_sel = artist;
                             a.scroll = 0.0;
                             a.sel_row = -1;
                             build_rows();

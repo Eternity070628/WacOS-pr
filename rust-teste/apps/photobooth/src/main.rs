@@ -823,7 +823,7 @@ fn paint_faixa(r: RectF) {
             } else if !m.pedida {
                 m.pedida = true;
                 if let Some(q) = &a().fila {
-                    biblioteca::pedir(q, &it.caminho);
+                    q.pedir(&it.caminho);
                 }
             }
         }
@@ -1279,6 +1279,9 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 }
             }
             WM_DESTROY => {
+                if let Some(q) = a().fila.take() {
+                    q.encerrar();
+                }
                 if a().gravando.is_some() {
                     parar_video();
                 }

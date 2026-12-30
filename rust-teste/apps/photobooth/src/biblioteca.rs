@@ -1,8 +1,7 @@
 //! A biblioteca do Photo Booth: a pasta "Photo Booth Library" dentro de Imagens (a do Windows, que pode ter sido
 //! movida para o OneDrive), as miniaturas da faixa (uma thread, a mais nova primeiro), o JPG das fotos (WIC) e o
 //! quadro sintético do modo --foto (nenhuma câmera é aberta nas fotos de teste).
-use std::collections::VecDeque;
-use std::sync::{Arc, Condvar, Mutex};
+pub use comum::midia::Miniaturas as Fila;
 
 use comum::windows::core::*;
 use comum::windows::Win32::Foundation::*;
@@ -132,6 +131,13 @@ pub fn salvar_em_thread(h: HWND, caminho: String, w: u32, hh: u32, px: Vec<u8>) 
 /// as quatro fotos rápidas numa folha 2 x 2 do tamanho de um quadro (com o fio escuro entre elas, como no Mac)
 pub fn quatro(fotos: &[(u32, u32, Vec<u8>)]) -> Option<(u32, u32, Vec<u8>)> {
     let (w, h) = (fotos.first()?.0, fotos.first()?.1);
+    // Valide os quadros antes de calcular índices ou reservar a montagem.
+    for (fw, fh, px) in fotos.iter().take(4) {
+        let bytes = fw.checked_mul(*fh)?.checked_mul(4)?;
+        if bytes == 0 || px.len() < bytes as usize {
+            return None;
+        }
+    }
     let mut out = vec![0u8; (w * h * 4) as usize];
     for a in out.iter_mut().skip(3).step_by(4) {
         *a = 255;
@@ -140,19 +146,30 @@ pub fn quatro(fotos: &[(u32, u32, Vec<u8>)]) -> Option<(u32, u32, Vec<u8>)> {
     let fio = (w / 320).max(2);
     for (k, (fw, fh, px)) in fotos.iter().take(4).enumerate() {
         let (ox, oy) = ((k as u32 % 2) * cw, (k as u32 / 2) * ch);
+        let width = cw.saturating_sub(fio) as usize;
+        let offsets: Vec<_> = (0..width).map(|x| ((x as u64 * *fw as u64 / cw as u64) * 4) as usize).collect();
         for y in 0..ch.saturating_sub(fio) {
-            let sy = ((y as u64 * *fh as u64) / ch as u64).min(*fh as u64 - 1) as u32;
-            for x in 0..cw.saturating_sub(fio) {
-                let sx = ((x as u64 * *fw as u64) / cw as u64).min(*fw as u64 - 1) as u32;
-                let s = ((sy * fw + sx) * 4) as usize;
-                let d = (((oy + y + fio / 2) * w + ox + x + fio / 2) * 4) as usize;
-                if d + 4 <= out.len() && s + 4 <= px.len() {
-                    out[d..d + 4].copy_from_slice(&px[s..s + 4]);
-                }
+            let sy = (y as u64 * *fh as u64 / ch as u64) as usize;
+            let first = sy * *fw as usize * 4;
+            let dst = (((oy + y + fio / 2) * w + ox + fio / 2) * 4) as usize;
+            for (pixel, &dx) in out[dst..dst + width * 4].chunks_exact_mut(4).zip(&offsets) {
+                pixel.copy_from_slice(&px[first + dx..first + dx + 4]);
             }
         }
     }
     Some((w, h, out))
+}
+
+#[test]
+fn montagem_valida_quadros_antes_de_acessar_pixels() {
+    let foto = (12, 12, vec![42; 12 * 12 * 4]);
+    assert!(quatro(&[foto.clone(), (0, 8, vec![])]).is_none());
+    assert!(quatro(&[(u32::MAX, 2, vec![])]).is_none());
+    assert!(quatro(&[(10, 10, vec![1; 399])]).is_none());
+    let (_, _, px) = quatro(&[foto, (1, 1, vec![7; 4])]).unwrap();
+    assert_eq!(px[(12 + 1) * 4], 42);
+    assert_eq!(px[(12 + 7) * 4], 7);
+    assert_eq!(&px[0..4], &[0, 0, 0, 255]);
 }
 
 // ======================================================= miniaturas da faixa
@@ -162,37 +179,23 @@ pub struct Miniatura {
     pub img: Option<(u32, u32, Vec<u8>)>,
 }
 
-pub type Fila = Arc<(Mutex<VecDeque<String>>, Condvar)>;
-
 pub fn iniciar_miniaturas(h: HWND, px: i32) -> Fila {
-    let q: Fila = Arc::new((Mutex::new(VecDeque::new()), Condvar::new()));
+    let q = Fila::default();
     let (q2, hw) = (q.clone(), h.0 as usize);
     std::thread::spawn(move || unsafe {
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        loop {
-            let p = {
-                let (m, cv) = &*q2;
-                let mut g = m.lock().unwrap_or_else(|e| e.into_inner());
-                while g.is_empty() {
-                    g = cv.wait(g).unwrap_or_else(|e| e.into_inner());
-                }
-                g.pop_back().unwrap_or_default()
-            };
-            if p.is_empty() {
-                continue;
-            }
+        let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        while let Some(p) = q2.proxima() {
             let img = shell_thumbnail(&p, px, SIIGBF_RESIZETOFIT | SIIGBF_THUMBNAILONLY).or_else(|| shell_thumbnail(&p, px, SIIGBF_RESIZETOFIT));
             let b = Box::into_raw(Box::new(Miniatura { caminho: p, img }));
             if PostMessageW(HWND(hw as *mut _), WM_MINIATURA, WPARAM(0), LPARAM(b as isize)).is_err() {
                 drop(Box::from_raw(b));
             }
         }
+        if com {
+            CoUninitialize();
+        }
     });
     q
-}
-pub fn pedir(q: &Fila, p: &str) {
-    q.0.lock().unwrap_or_else(|e| e.into_inner()).push_back(p.to_string());
-    q.1.notify_one();
 }
 
 // ======================================================= modo --foto: um quadro sintético

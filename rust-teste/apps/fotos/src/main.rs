@@ -2,9 +2,10 @@
 //! miniaturas lidas em duas threads, favoritos, busca e o editor (ajustes, filtros, girar, recortar, salvar cópia).
 #![windows_subsystem = "windows"]
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap};
 use std::ffi::c_void;
-use std::sync::{Arc, Condvar, Mutex};
+use comum::midia::{Miniaturas, Pastas};
+use comum::windows::Win32::Storage::FileSystem::FileTimeToLocalFileTime;
 
 use comum::app2d::{self, *};
 use comum::windows::core::*;
@@ -14,7 +15,6 @@ use comum::windows::Win32::Graphics::Direct2D::*;
 use comum::windows::Win32::Graphics::DirectWrite::*;
 use comum::windows::Win32::Graphics::Gdi::HDC;
 use comum::windows::Win32::Graphics::Imaging::*;
-use comum::windows::Win32::Storage::FileSystem::*;
 use comum::windows::Win32::System::Com::*;
 use comum::windows::Win32::System::SystemInformation::GetTickCount64;
 use comum::windows::Win32::Media::MediaFoundation::*;
@@ -93,7 +93,7 @@ struct App {
     shown: Vec<usize>,
     scanning: bool,
     thumbs: HashMap<String, Thumb>,
-    queue: Option<Arc<(Mutex<VecDeque<String>>, Condvar)>>,
+    queue: Miniaturas,
     px: i32,
     search: String,
     show_mode: i32,
@@ -224,19 +224,9 @@ unsafe fn quadro_video_(p: &str, px: i32) -> Option<(u32, u32, Vec<u8>)> {
 }
 
 // ---- miniaturas: duas threads pegam o pedido mais novo da fila
-fn thumb_worker(q: Arc<(Mutex<VecDeque<String>>, Condvar)>, h: usize, px: i32) {
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-    }
-    loop {
-        let p = {
-            let (m, cv) = &*q;
-            let mut g = m.lock().unwrap();
-            while g.is_empty() {
-                g = cv.wait(g).unwrap();
-            }
-            g.pop_back().unwrap()
-        };
+fn thumb_worker(q: Miniaturas, h: usize, px: i32) {
+    let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok() };
+    while let Some(p) = q.proxima() {
         let mut img = if is_vid(&ext(&p)) {
             // vídeo sem miniatura do Shell: tenta um quadro pelo Media Foundation antes de cair no ícone
             shell_thumbnail(&p, px, SIIGBF_RESIZETOFIT | SIIGBF_THUMBNAILONLY)
@@ -259,48 +249,36 @@ fn thumb_worker(q: Arc<(Mutex<VecDeque<String>>, Condvar)>, h: usize, px: i32) {
             }
         }
     }
-}
-fn ask_thumb(p: &str) {
-    if let Some(q) = &a().queue {
-        q.0.lock().unwrap().push_back(p.to_string());
-        q.1.notify_one();
+    if com {
+        unsafe { CoUninitialize() };
     }
 }
 
-// ---- varredura (numa thread; o resultado volta pela mensagem)
-fn scan_dir(dir: &std::path::Path, depth: i32, out: &mut Vec<ItemF>, shots_only: bool) {
+fn scan_dir(pastas: &mut Pastas, dir: &str, out: &mut Vec<ItemF>, shots_only: bool) {
     use std::os::windows::fs::MetadataExt;
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
-    let dir_s = dir.to_string_lossy().to_string();
-    for e in rd.flatten() {
-        let nome = e.file_name().to_string_lossy().into_owned();
-        let Ok(md) = e.metadata() else { continue };
-        if nome.starts_with('.') || md.file_attributes() & (FILE_ATTRIBUTE_HIDDEN.0 | FILE_ATTRIBUTE_SYSTEM.0) != 0 {
-            continue;
-        }
-        if md.is_dir() {
-            if depth < 6 && !shots_only {
-                scan_dir(&e.path(), depth + 1, out, false);
-            }
-            continue;
-        }
+    pastas.visitar(std::path::Path::new(dir), if shots_only { 0 } else { 6 }, |p, md| {
+        let Some(nome) = p.file_name() else { return };
+        let nome = nome.to_string_lossy();
         let x = ext(&nome);
-        let (img, vid) = (is_img(&x), is_vid(&x));
-        if !img && !vid {
-            continue;
+        let vid = is_vid(&x);
+        if !vid && !is_img(&x) {
+            return;
         }
-        let low = nome.to_lowercase();
-        let shot = low.starts_with("captura de tela") || low.starts_with("screenshot") || dir_s.contains("Screenshots") || dir_s.contains("Capturas");
-        if shots_only && !shot {
-            continue;
+        let low = nome.to_ascii_lowercase();
+        let shot = low.starts_with("captura de tela") || low.starts_with("screenshot") || p.parent().is_some_and(|dir| {
+            let dir = dir.to_string_lossy();
+            dir.contains("Screenshots") || dir.contains("Capturas")
+        });
+        if !shots_only || shot {
+            out.push(ItemF { path: p.to_string_lossy().into_owned(), time: md.last_write_time(), video: vid, shot });
         }
-        out.push(ItemF { path: e.path().to_string_lossy().into_owned(), time: md.last_write_time(), video: vid, shot });
-    }
+    });
 }
+
 fn scan() {
     let h = wnd().0 as usize;
     std::thread::spawn(move || unsafe {
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
         let known = |id: &GUID| {
             SHGetKnownFolderPath(id, KNOWN_FOLDER_FLAG(0), None)
                 .map(|p| {
@@ -312,14 +290,12 @@ fn scan() {
         };
         let (pics, vids, desk) = (known(&FOLDERID_Pictures), known(&FOLDERID_Videos), known(&FOLDERID_Desktop));
         let mut v = Vec::new();
-        if !pics.is_empty() {
-            scan_dir(std::path::Path::new(&pics), 0, &mut v, false);
-        }
-        if !vids.is_empty() && !vids.starts_with(&pics) {
-            scan_dir(std::path::Path::new(&vids), 0, &mut v, false);
-        }
-        if !desk.is_empty() {
-            scan_dir(std::path::Path::new(&desk), 6, &mut v, true);
+        let mut pastas = Pastas::default();
+        scan_dir(&mut pastas, &pics, &mut v, false);
+        scan_dir(&mut pastas, &vids, &mut v, false);
+        scan_dir(&mut pastas, &desk, &mut v, true);
+        if com {
+            CoUninitialize();
         }
         v.sort_by_key(|i| i.time);
         let ptr = Box::into_raw(Box::new(v));
@@ -328,6 +304,27 @@ fn scan() {
         }
     });
 }
+#[test]
+fn biblioteca_respeita_raizes_independentes_e_somente_capturas_na_mesa() {
+    let dir = std::env::temp_dir().join(format!("wacos-fotos-{}", std::process::id()));
+    let fotos = dir.join("Fotos");
+    let videos = dir.join("Fotos2");
+    std::fs::create_dir_all(&fotos).unwrap();
+    std::fs::create_dir_all(&videos).unwrap();
+    for p in [fotos.join("a.JPG"), videos.join("b.mp4"), dir.join("Screenshot 1.png"), dir.join("outro.png")] {
+        std::fs::write(p, []).unwrap();
+    }
+    let mut seen = Pastas::default();
+    let mut out = Vec::new();
+    for root in [&fotos, &videos, &videos] {
+        scan_dir(&mut seen, root.to_str().unwrap(), &mut out, false);
+    }
+    scan_dir(&mut seen, dir.to_str().unwrap(), &mut out, true);
+    assert_eq!(out.len(), 3);
+    assert!(out[1].video && out[2].shot);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 fn load_fav() {
     a().fav = read_lines(&a().fav_file).into_iter().filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
 }
@@ -455,7 +452,7 @@ fn draw_cell(r: RectF, idx: usize, golden: bool, dark: bool, now: u64) -> RectF 
     }
     if t.bmp.is_none() && !t.asked && now >= t.retry_after {
         t.asked = true;
-        ask_thumb(&path);
+        a().queue.pedir(&path);
     }
     let bmp = t.bmp.clone();
     let mut ir = r;
@@ -1422,7 +1419,10 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     invalidate();
                 }
             }
-            WM_DESTROY => PostQuitMessage(0),
+            WM_DESTROY => {
+                a().queue.encerrar();
+                PostQuitMessage(0);
+            }
             _ => return DefWindowProcW(h, m, w_, l),
         }
         LRESULT(0)
@@ -1468,8 +1468,7 @@ fn main() {
         a().cell = 176.0;
     }
     a().px = (256.0 * sc()).round() as i32;
-    let q = Arc::new((Mutex::new(VecDeque::new()), Condvar::new()));
-    a().queue = Some(q.clone());
+    let q = a().queue.clone();
     for _ in 0..2 {
         let (q, hh, px) = (q.clone(), h.0 as usize, a().px);
         std::thread::spawn(move || thumb_worker(q, hh, px));
