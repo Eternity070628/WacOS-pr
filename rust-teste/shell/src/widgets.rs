@@ -23,7 +23,7 @@ use comum::windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use comum::windows::Win32::Graphics::Gdi::*;
 use comum::windows::Foundation::Numerics::Matrix3x2;
 use comum::windows::Win32::System::Registry::{RegGetValueW, HKEY_CLASSES_ROOT, RRF_RT_REG_SZ};
-use comum::windows::Win32::System::SystemInformation::{GetLocalTime, GetSystemTime};
+use comum::windows::Win32::System::SystemInformation::GetLocalTime;
 use comum::windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use comum::windows::Win32::System::Time::*;
 use comum::windows::Win32::UI::Accessibility::*;
@@ -916,7 +916,7 @@ fn cities() -> Vec<CityTz> {
 /// a hora do Relógio e do Relógio Digital e o nome da cidade escolhida no menu (widget.<id>.cidade=Nome|fuso); sem
 /// cidade, a hora do PC e o nome vazio
 pub(crate) fn hora_do_widget(id: &str) -> (SYSTEMTIME, String) {
-    let (utc, local) = unsafe { (GetSystemTime(), GetLocalTime()) };
+    let (utc, local) = (agora_utc(), agora_local());
     let v = shell::setting(&format!("widget.{id}.cidade"), "");
     match v.split_once('|').and_then(|(n, tz)| Some((n, time_in(tz, &utc)?))) {
         Some((n, mut t)) => {
@@ -1024,7 +1024,7 @@ unsafe fn paint_world(dc: &Dc, br: &Br, st: Option<&ID2D1StrokeStyle>, w_: f32, 
         br.SetColor(&c(0.11, 0.11, 0.118, 1.0));
         dc.FillRoundedRectangle(&rr(rf(0.0, 0.0, w_, h), widget_radius(), widget_radius()), br);
     }
-    let (utc, local) = (GetSystemTime(), GetLocalTime());
+    let (utc, local) = (agora_utc(), agora_local());
     let cs = cities();
     if cs.is_empty() {
         return;
@@ -1700,7 +1700,7 @@ unsafe fn paint_calendar(dc: &Dc, br: &Br, w_: f32, h: f32, dark: bool) {
 
 pub(crate) unsafe fn paint_calendar_content(dc: &Dc, br: &Br, w_: f32, h: f32, dark: bool) {
     const MONTHS: [&str; 12] = ["JANEIRO", "FEVEREIRO", "MARÇO", "ABRIL", "MAIO", "JUNHO", "JULHO", "AGOSTO", "SETEMBRO", "OUTUBRO", "NOVEMBRO", "DEZEMBRO"];
-    let t = GetLocalTime();
+    let t = agora_local();
     // médio: o dia da semana e o número grande à esquerda, o mês à direita; grande: o mês com tudo em dobro
     let k = if h > SMALL + 1.0 { 2.0 } else { 1.0 };
     let wide = k == 1.0 && w_ > SMALL + 56.0 && h < SMALL + 1.0;

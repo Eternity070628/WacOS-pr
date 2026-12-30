@@ -1,5 +1,6 @@
 //! Pequenas ajudas que o C++ tinha de graça: D2D1::RectF, D2D1::ColorF, GET_X_LPARAM, wstring <-> String...
 
+use std::sync::OnceLock;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::Common::*;
@@ -567,65 +568,100 @@ pub fn nome_chromium(exe: &str, descricao: &str) -> Option<String> {
 }
 
 // ---- foto: um "agora" fixo, para nenhuma foto mostrar a hora nem o fuso da pessoa
-/// Só no modo foto (--foto/--captura): WACOS_FOTO_AGORA="AAAA-MM-DD HH:MM" é o agora em UTC e WACOS_FOTO_FUSO o fuso
-/// do Windows usado como local (padrão "Pacific Standard Time", o de Cupertino). Fora disso, None e vale o relógio do PC
-pub fn foto_agora_utc() -> Option<windows::Win32::Foundation::SYSTEMTIME> {
-    if !std::env::args().any(|a| a.starts_with("--foto") || a.starts_with("--captura")) {
-        return None;
-    }
-    let v = std::env::var("WACOS_FOTO_AGORA").ok()?;
+// Os argumentos e o instante da captura não mudam entre repinturas. Guarde
+// também a ausência da opção para não reler a linha de comando no uso normal.
+fn instante_foto() -> Option<&'static (SYSTEMTIME, FILETIME)> {
+    static FOTO: OnceLock<Option<(SYSTEMTIME, FILETIME)>> = OnceLock::new();
+    FOTO.get_or_init(|| {
+        if !std::env::args_os().any(|a| a.to_str().is_some_and(|s| s.starts_with("--foto") || s.starts_with("--captura"))) {
+            return None;
+        }
+        parse_foto(&std::env::var("WACOS_FOTO_AGORA").ok()?)
+    }).as_ref()
+}
+
+fn parse_foto(v: &str) -> Option<(SYSTEMTIME, FILETIME)> {
+    use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToFileTime};
     let (d, h) = v.trim().split_once([' ', 'T'])?;
     let mut d = d.split('-').map(|x| x.parse::<u16>().ok());
     let mut h = h.split(':').map(|x| x.parse::<u16>().ok());
-    Some(windows::Win32::Foundation::SYSTEMTIME { wYear: d.next()??, wMonth: d.next()??, wDay: d.next()??, wHour: h.next()??, wMinute: h.next()??, ..Default::default() })
+    let mut t = SYSTEMTIME { wYear: d.next()??, wMonth: d.next()??, wDay: d.next()??, wHour: h.next()??, wMinute: h.next()??, ..Default::default() };
+    // Valida a data e preenche o dia da semana usado no calendário.
+    let mut ft = FILETIME::default();
+    unsafe {
+        SystemTimeToFileTime(&t, &mut ft).ok()?;
+        FileTimeToSystemTime(&ft, &mut t).ok()?;
+    }
+    Some((t, ft))
 }
-/// o fuso das fotos com o agora fixo
+
+/// Só no modo foto (--foto/--captura): WACOS_FOTO_AGORA="AAAA-MM-DD HH:MM" em UTC.
+pub fn foto_agora_utc() -> Option<SYSTEMTIME> {
+    instante_foto().map(|v| v.0)
+}
+
+pub fn foto_filetime() -> Option<FILETIME> {
+    instante_foto().map(|v| v.1)
+}
+
+/// O fuso da foto é o mesmo para o relógio, o calendário e os avisos.
 pub fn foto_fuso() -> Option<windows::Win32::System::Time::DYNAMIC_TIME_ZONE_INFORMATION> {
     use windows::Win32::System::Time::*;
-    let nome = std::env::var("WACOS_FOTO_FUSO").unwrap_or_else(|_| "Pacific Standard Time".into());
-    let mut k = 0u32;
-    loop {
-        let mut d = DYNAMIC_TIME_ZONE_INFORMATION::default();
-        if unsafe { EnumDynamicTimeZoneInformation(k, &mut d) } != 0 {
-            return None;
+    static FUSO: OnceLock<Option<DYNAMIC_TIME_ZONE_INFORMATION>> = OnceLock::new();
+    *FUSO.get_or_init(|| {
+        let nome = std::env::var("WACOS_FOTO_FUSO").unwrap_or_else(|_| "Pacific Standard Time".into());
+        for k in 0.. {
+            let mut d = DYNAMIC_TIME_ZONE_INFORMATION::default();
+            if unsafe { EnumDynamicTimeZoneInformation(k, &mut d) } != 0 {
+                return None;
+            }
+            if from_w(&d.TimeZoneKeyName) == nome {
+                return Some(d);
+            }
         }
-        let n = d.TimeZoneKeyName.iter().position(|&c| c == 0).unwrap_or(d.TimeZoneKeyName.len());
-        if String::from_utf16_lossy(&d.TimeZoneKeyName[..n]) == nome {
-            return Some(d);
-        }
-        k += 1;
-    }
+        None
+    })
 }
+
+/// Converte também horários anteriores ao instante da foto, como o de um aviso.
+pub fn foto_local(utc: &SYSTEMTIME) -> Option<SYSTEMTIME> {
+    use windows::Win32::System::Time::SystemTimeToTzSpecificLocalTimeEx;
+    instante_foto()?;
+    let z = foto_fuso()?;
+    let mut out = SYSTEMTIME::default();
+    unsafe { SystemTimeToTzSpecificLocalTimeEx(Some(&z), utc, &mut out).ok()? };
+    Some(out)
+}
+
 /// agora em UTC (o fixo na foto, se houver)
 pub fn agora_utc() -> windows::Win32::Foundation::SYSTEMTIME {
     foto_agora_utc().unwrap_or_else(|| unsafe { windows::Win32::System::SystemInformation::GetSystemTime() })
 }
 /// agora na hora local (na foto com o agora fixo: no fuso da foto)
-pub fn agora_local() -> windows::Win32::Foundation::SYSTEMTIME {
-    use windows::Win32::System::Time::*;
-    // Do not enumerate Windows time zones on every live clock read.
-    // The tuple evaluated foto_fuso() even without WACOS_FOTO_AGORA.
-    if let Some(u) = foto_agora_utc() {
-        if let Some(z) = foto_fuso() {
-            let mut out = windows::Win32::Foundation::SYSTEMTIME::default();
-            if unsafe { SystemTimeToTzSpecificLocalTimeEx(Some(&z), &u, &mut out) }.is_ok() {
-                return out;
-            }
-        }
-    }
-    unsafe { windows::Win32::System::SystemInformation::GetLocalTime() }
+pub fn agora_local() -> SYSTEMTIME {
+    static LOCAL: OnceLock<Option<SYSTEMTIME>> = OnceLock::new();
+    LOCAL.get_or_init(|| foto_local(&foto_agora_utc()?))
+        .unwrap_or_else(|| unsafe { windows::Win32::System::SystemInformation::GetLocalTime() })
 }
 /// agora em segundos desde 1970 (o fixo na foto, se houver)
 pub fn agora_unix() -> i64 {
-    if let Some(u) = foto_agora_utc() {
-        let mut f = windows::Win32::Foundation::FILETIME::default();
-        if unsafe { windows::Win32::System::Time::SystemTimeToFileTime(&u, &mut f) }.is_ok() {
-            let t = ((f.dwHighDateTime as i64) << 32) | f.dwLowDateTime as i64;
-            return t / 10_000_000 - 11_644_473_600;
-        }
+    if let Some(f) = foto_filetime() {
+        let t = ((f.dwHighDateTime as i64) << 32) | f.dwLowDateTime as i64;
+        return t / 10_000_000 - 11_644_473_600;
     }
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
+
+#[test]
+fn data_da_foto_valida_dia_da_semana_e_limites() {
+    let (t, ft) = parse_foto("2024-02-29 23:59").unwrap();
+    assert_eq!((t.wDayOfWeek, t.wHour, t.wMinute), (4, 23, 59));
+    assert_eq!(parse_foto("2024-02-29T23:59").unwrap().1, ft);
+    for v in ["", "2023-02-29 01:00", "2026-01-01 24:00", "2026-01-01 00:60", "2026-12-00 00:00"] {
+        assert!(parse_foto(v).is_none(), "{v}");
+    }
+}
+
 /// As bibliotecas do Lively Wallpaper (as pastas `wallpapers`, uma subpasta com LivelyInfo.json por papel): a da versão
 /// do instalador (%LOCALAPPDATA%\Lively Wallpaper\Library), a da Microsoft Store
 /// (%LOCALAPPDATA%\Packages\12030rocksdanister.LivelyWallpaper_*\LocalCache\Local\Lively Wallpaper\Library) e a que o

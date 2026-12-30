@@ -2572,8 +2572,7 @@ unsafe fn draw_calendar_date(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, 
         );
     }
     use comum::windows::Win32::Globalization::GetDateFormatEx;
-    use comum::windows::Win32::System::SystemInformation::GetLocalTime;
-    let st = GetLocalTime();
+    let st = comum::agora_local();
     let mut buf = [0u16; 32];
     let fmt = wz("ddd");
     let n = GetDateFormatEx(PCWSTR::null(), Default::default(), Some(&st), pc(&fmt), Some(&mut buf), PCWSTR::null());

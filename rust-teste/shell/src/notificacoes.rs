@@ -248,7 +248,7 @@ fn decode_stream(stream: &comum::windows::Storage::Streams::IRandomAccessStreamW
 }
 fn now_ft() -> i64 {
     unsafe {
-        let f = GetSystemTimeAsFileTime();
+        let f = comum::foto_filetime().unwrap_or_else(|| GetSystemTimeAsFileTime());
         (f.dwHighDateTime as i64) << 32 | f.dwLowDateTime as i64
     }
 }
@@ -1092,6 +1092,11 @@ fn ft_to_st(ft: i64) -> SYSTEMTIME {
         let f = FILETIME { dwLowDateTime: ft as u32, dwHighDateTime: (ft >> 32) as u32 };
         let mut lf = FILETIME::default();
         let mut t = SYSTEMTIME::default();
+        if comum::foto_filetime().is_some() && comum::windows::Win32::System::Time::FileTimeToSystemTime(&f, &mut t).is_ok() {
+            if let Some(local) = comum::foto_local(&t) {
+                return local;
+            }
+        }
         let _ = comum::windows::Win32::Storage::FileSystem::FileTimeToLocalFileTime(&f, &mut lf);
         let _ = comum::windows::Win32::System::Time::FileTimeToSystemTime(&lf, &mut t);
         t
@@ -1741,7 +1746,7 @@ fn calendar_today_upcoming() -> (Vec<(String, String)>, Vec<(String, String)>) {
     if c.0 != 0 && now_ms.saturating_sub(c.0) < 10_000 {
         return (c.1.clone(), c.2.clone());
     }
-    let now = unsafe { GetLocalTime() };
+    let now = comum::agora_local();
     let day_key = |t: &SYSTEMTIME| (t.wYear as i32) * 10000 + (t.wMonth as i32) * 100 + t.wDay as i32;
     let today_k = day_key(&now);
     let mut today_ev = Vec::new();
@@ -1779,7 +1784,7 @@ fn calendar_today_upcoming() -> (Vec<(String, String)>, Vec<(String, String)>) {
 fn paint_calendar(dc: &ID2D1DeviceContext, w_: f32, h: f32, dark: bool) {
     unsafe {
         let Ok(br) = dc.CreateSolidColorBrush(&col(0.0, 0.0, 0.0, 1.0), None) else { return };
-        let t = GetLocalTime();
+        let t = comum::agora_local();
         const DAYS: [&str; 7] = ["DOMINGO", "SEGUNDA", "TERÇA", "QUARTA", "QUINTA", "SEXTA", "SÁBADO"];
         let ink = if dark { col(1.0, 1.0, 1.0, 0.95) } else { col(0.0, 0.0, 0.0, 0.88) };
         let sub = if dark { col(1.0, 1.0, 1.0, 0.55) } else { col(0.0, 0.0, 0.0, 0.50) };
@@ -1870,7 +1875,7 @@ unsafe fn leo_grad_fill(dc: &ID2D1DeviceContext, r: RectF, rad: f32, st: &[(f32,
 fn paint_calendar_leo(dc: &ID2D1DeviceContext, w_: f32, h: f32, _: bool) {
     unsafe {
         let Ok(br) = dc.CreateSolidColorBrush(&col(0.0, 0.0, 0.0, 1.0), None) else { return };
-        let t = GetLocalTime();
+        let t = comum::agora_local();
         let pg = rf(14.0, 12.0, w_ - 14.0, h - 16.0);
         br.SetColor(&col(0.0, 0.0, 0.0, 0.35));
         dc.FillRoundedRectangle(&comum::rr(rf(pg.left, pg.top + 3.0, pg.right, pg.bottom + 4.0), 9.0, 9.0), &br);
