@@ -259,14 +259,14 @@ pub fn entry_from_find_data(
 }
 
 pub fn ler_recentes_with(favs: &[String], recent_folder: &str, emblems: &[(String, u16)]) -> Vec<Entry> {
-    let prof = std::env::var("USERPROFILE").unwrap_or_default().to_lowercase();
+    let prof = crate::search::path_key(&std::env::var("USERPROFILE").unwrap_or_default());
     let fora: Vec<String> = favs
         .iter()
         .filter(|p| {
-            let l = p.to_lowercase();
+            let l = crate::search::path_key(p);
             !p.is_empty()
                 && !same_path(p, recent_folder)
-                && !(l.starts_with(&prof) && !prof.is_empty())
+                && (prof.is_empty() || (l != prof && !crate::search::in_scope(&l, &prof)))
                 && std::path::Path::new(p).is_dir()
                 && l.len() > 3
         })
@@ -278,6 +278,7 @@ pub fn ler_recentes_with(favs: &[String], recent_folder: &str, emblems: &[(Strin
         .filter(|e| !e.dir)
         .collect();
     out.sort_by(|a_, b| b.mtime.cmp(&a_.mtime));
+    out.truncate(300);
     out
 }
 

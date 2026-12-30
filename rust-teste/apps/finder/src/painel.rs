@@ -99,16 +99,9 @@ fn load_tab(i: usize) {
         }
         s().scroll = t.scroll.min(max_scroll());
         s().scroll_target = s().scroll;
-        for e in s().items.iter_mut() {
-            e.sel = t.sel.iter().any(|p| same_path(p, &e.path));
-        }
-        if let Some(k) = s().items.iter().position(|e| e.sel) {
-            s().focus = k as i32;
-            s().anchor = k as i32;
-        } else {
-            s().focus = -1;
-            s().anchor = -1;
-        }
+        let focus = restore_selection(&mut s().items, &t.sel);
+        s().focus = focus;
+        s().anchor = focus;
         watch_folder();
         crate::set_title();
         crate::invalidate();
@@ -131,13 +124,9 @@ fn load_tab(i: usize) {
     } else {
         s().scroll = t.scroll.min(max_scroll());
         s().scroll_target = s().scroll;
-        for e in s().items.iter_mut() {
-            e.sel = t.sel.iter().any(|p| same_path(p, &e.path));
-        }
-        if let Some(k) = s().items.iter().position(|e| e.sel) {
-            s().focus = k as i32;
-            s().anchor = k as i32;
-        }
+        let focus = restore_selection(&mut s().items, &t.sel);
+        s().focus = focus;
+        s().anchor = focus;
     }
     crate::invalidate();
 }

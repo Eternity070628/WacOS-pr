@@ -150,7 +150,39 @@ pub fn virtual_name(v: i32) -> String {
     }
 }
 pub fn same_path(a: &str, b: &str) -> bool {
-    a.eq_ignore_ascii_case(b) || a.to_lowercase() == b.to_lowercase()
+    a.eq_ignore_ascii_case(b) || ((!a.is_ascii() || !b.is_ascii()) && a.to_lowercase() == b.to_lowercase())
+}
+
+/// Restaure a seleção de uma aba em uma passagem, incluindo os lotes
+/// posteriores da listagem. O primeiro item visível recebe o foco.
+pub fn restore_selection(items: &mut [Entry], paths: &[String]) -> i32 {
+    let keys: std::collections::HashSet<_> = if paths.len() > 1 {
+        paths.iter().map(|p| p.to_lowercase()).collect()
+    } else {
+        Default::default()
+    };
+    let mut focus = -1;
+    for (i, e) in items.iter_mut().enumerate() {
+        e.sel = match paths {
+            [] => false,
+            [one] => same_path(one, &e.path),
+            _ => keys.contains(&e.path.to_lowercase()),
+        };
+        if e.sel && focus == -1 {
+            focus = i as i32;
+        }
+    }
+    focus
+}
+
+#[test]
+fn restaurar_selecao_limpa_foco_antigo_e_respeita_ordem_e_unicode() {
+    let mut v = ["a", "Água", "c", "d"].map(|p| Entry { path: p.into(), sel: true, ..Default::default() });
+    assert_eq!(restore_selection(&mut v, &["C".into(), "água".into(), "C".into()]), 1);
+    assert_eq!(v.iter().map(|e| e.sel).collect::<Vec<_>>(), [false, true, true, false]);
+    assert_eq!(restore_selection(&mut v, &["D".into()]), 3);
+    assert_eq!(restore_selection(&mut v, &["já removido".into()]), -1);
+    assert!(v.iter().all(|e| !e.sel));
 }
 pub fn join(dir: &str, name: &str) -> String {
     if dir.ends_with('\\') {

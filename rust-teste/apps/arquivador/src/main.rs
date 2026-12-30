@@ -228,32 +228,51 @@ fn refresh() {
     }
 }
 
-fn update_rows() {
-    let state = s();
-    let prefix = &state.folders;
-    let query = state.search.to_lowercase();
-    let mut rows = BTreeMap::new();
-    for entry in &state.entries {
-        let Some(tail) = entry.path.strip_prefix(prefix) else {
-            continue;
-        };
+fn folder_rows(entries: &[Entry], prefix: &str, search: &str) -> Vec<Entry> {
+    let query = search.to_lowercase();
+    // A chave é uma fatia da entrada original. Uma pasta implícita com
+    // milhares de descendentes só ganha uma String ao produzir a linha.
+    let mut children = BTreeMap::new();
+    for entry in entries {
+        let Some(tail) = entry.path.strip_prefix(prefix) else { continue };
         if let Some((head, _)) = tail.split_once('/') {
-            if !head.to_lowercase().contains(&query) {
-                continue;
+            if !head.is_empty() {
+                children.entry(head).or_insert(None);
             }
-            let name = format!("{prefix}{head}");
-            rows.entry(name.clone()).or_insert_with(|| Entry {
-                path: name,
-                directory: true,
-                ..Entry::default()
-            });
-        } else if !tail.is_empty() && tail.to_lowercase().contains(&query) {
-            rows.insert(entry.path.clone(), entry.clone());
+        } else if !tail.is_empty() {
+            children.insert(tail, Some(entry));
         }
     }
-    let mut rows: Vec<_> = rows.into_values().collect();
-    rows.sort_by_cached_key(|e| (!e.directory, e.path.to_lowercase()));
-    state.rows = rows;
+    let mut result: Vec<_> = children.into_iter().filter_map(|(name, item)| {
+        if !query.is_empty() && !name.to_lowercase().contains(&query) {
+            return None;
+        }
+        Some(item.cloned().unwrap_or_else(|| Entry {
+            path: format!("{prefix}{name}"),
+            directory: true,
+            ..Entry::default()
+        }))
+    }).collect();
+    result.sort_by_cached_key(|e| (!e.directory, e.path.to_lowercase()));
+    result
+}
+
+#[test]
+fn pasta_implicita_nao_duplica_metadados_nem_mistura_prefixos() {
+    let mut entries: Vec<_> = ["dir/Z", "dir/Área/a", "dir/Área/b", "dir/Área", "dir2/Área/b", "dir/", "dir/Bar/c"]
+        .into_iter().map(|p| Entry { path: p.into(), ..Entry::default() }).collect();
+    entries[3].directory = true;
+    entries[3].size = Some(12);
+    let rows = folder_rows(&entries, "dir/", "");
+    assert_eq!(rows.iter().map(|r| r.path.as_str()).collect::<Vec<_>>(), ["dir/Bar", "dir/Área", "dir/Z"]);
+    assert_eq!(folder_rows(&entries, "dir/", "áR")[0].size, Some(12));
+    entries.reverse();
+    assert_eq!(folder_rows(&entries, "dir/", "áR")[0].size, Some(12));
+}
+
+fn update_rows() {
+    let state = s();
+    state.rows = folder_rows(&state.entries, &state.folders, &state.search);
     state.selected.clear();
     state.anchor = None;
     state.scroll = 0;

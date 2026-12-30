@@ -979,6 +979,7 @@ fn em_repositorio(p: &str, ate: &str, cache: &mut std::collections::HashMap<Stri
 /// o índice do Windows dentro da pasta do usuário, mais as pastas dos Favoritos fora dela (outros discos, que o
 /// índice não cobre), varridas com limite de profundidade e de tempo.
 pub fn recentes(fora_do_perfil: &[String], max: usize) -> Vec<String> {
+    if max == 0 { return Vec::new(); }
     let mut out: Vec<String> = Vec::new();
     let prof = std::env::var("USERPROFILE").unwrap_or_default();
     let mut ok_indice = false;
@@ -989,7 +990,7 @@ pub fn recentes(fora_do_perfil: &[String], max: usize) -> Vec<String> {
         }
         let sql = format!(
             "SELECT TOP {} System.ItemUrl FROM SystemIndex WHERE SCOPE='file:{}' AND System.DateModified >= '{}' AND System.ItemType <> 'Directory' AND System.FileAttributes <> 2 AND (System.Kind = 'document' OR System.Kind = 'picture' OR System.Kind = 'video' OR System.Kind = 'music' OR System.Kind = 'presentation' OR System.Kind = 'spreadsheet') ORDER BY System.DateModified DESC",
-            max * 4,
+            max.saturating_mul(4),
             scope.replace('\'', "''"),
             utc_days_ago(30)
         );
@@ -1046,10 +1047,9 @@ pub fn recentes(fora_do_perfil: &[String], max: usize) -> Vec<String> {
         }
     }
     achados.sort_by(|a, b| b.0.cmp(&a.0));
-    for (_, p) in achados {
-        if !out.iter().any(|x| x.eq_ignore_ascii_case(&p)) {
-            out.push(p);
-        }
-    }
+    // As duas fontes ainda serão intercaladas por mtime. Não abra metadados
+    // e etiquetas para milhares de arquivos fora da janela de resultados.
+    let mut seen: std::collections::HashSet<_> = out.iter().map(|p| path_key(p)).collect();
+    out.extend(achados.into_iter().map(|(_, p)| p).filter(|p| seen.insert(path_key(p))).take(max));
     out
 }

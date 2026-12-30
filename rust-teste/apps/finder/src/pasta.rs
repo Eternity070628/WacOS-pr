@@ -1024,13 +1024,9 @@ pub fn on_list_result(res: crate::listing::ListResult) {
                 }
             } else {
                 if !s().pending_sel.is_empty() {
-                    for e in s().items.iter_mut() {
-                        e.sel = s().pending_sel.iter().any(|p| same_path(p, &e.path));
-                    }
-                    if let Some(k) = s().items.iter().position(|e| e.sel) {
-                        s().focus = k as i32;
-                        s().anchor = k as i32;
-                    }
+                    let state = s();
+                    state.focus = restore_selection(&mut state.items, &state.pending_sel);
+                    state.anchor = state.focus;
                     if done {
                         s().pending_sel.clear();
                     }

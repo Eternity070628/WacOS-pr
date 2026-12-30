@@ -116,15 +116,22 @@ fn read_snapshot(cfg: &IFhConfigMgr) -> Snapshot {
     a
 }
 
-fn apply_snapshot(result: Snapshot) {
+fn apply_snapshot(result: Snapshot) -> bool {
     let a = a();
+    let state = result.state.map(state_text).unwrap_or_default();
+    if a.has_config == result.has_config && a.target == result.target && a.target_url == result.target_url
+        && a.until == result.until && a.state == state && a.status == result.status && a.freq == result.freq
+    {
+        return false;
+    }
     a.has_config = result.has_config;
     a.target = result.target;
     a.target_url = result.target_url;
     a.until = result.until;
-    a.state = result.state.map(state_text).unwrap_or_default();
+    a.state = state;
     a.status = result.status;
     a.freq = result.freq;
+    true
 }
 
 fn refresh() {
@@ -326,11 +333,7 @@ fn choose_disk(scr: POINT) {
         let lb = from_w(&label);
         let name = BSTR::from(if lb.is_empty() { root.as_str() } else { lb.as_str() });
         if cfg.ProvisionAndSetNewTarget(&url, &name).is_ok() {
-            let ativou = cfg.SetBackupStatus(FH_STATUS_ENABLED).is_ok();
-            let salvou = cfg.SaveConfiguration().is_ok();
-            reload();
-            refresh();
-            if ativou && salvou && a().status == FH_STATUS_ENABLED && a().has_config {
+            if finish_change(&cfg, cfg.SetBackupStatus(FH_STATUS_ENABLED)) && a().status == FH_STATUS_ENABLED && a().has_config {
                 a().msg = tr("Disco escolhido. O primeiro backup começa em instantes.");
             } else {
                 a().msg = tr("Não foi possível ativar ou salvar a configuração do backup.");
@@ -341,12 +344,52 @@ fn choose_disk(scr: POINT) {
     }
 }
 
+const FREQUENCIES: [u64; 9] = [600, 900, 1200, 1800, 3600, 3 * 3600, 6 * 3600, 12 * 3600, 86400];
+
+#[derive(Debug, PartialEq)]
+enum Policy {
+    Frequency(u64),
+    Keep(Option<u64>),
+}
+
+fn policy(id: i32) -> Option<Policy> {
+    match id {
+        10..=18 => Some(Policy::Frequency(FREQUENCIES[(id - 10) as usize])),
+        30 => Some(Policy::Keep(None)),
+        31..=33 => Some(Policy::Keep(Some([30, 365, 730][(id - 31) as usize]))),
+        _ => None,
+    }
+}
+
+#[test]
+fn menu_nao_confunde_cancelamento_com_alteracao_de_politica() {
+    assert_eq!(policy(0), None);
+    assert_eq!(policy(19), None);
+    assert_eq!(policy(10), Some(Policy::Frequency(600)));
+    assert_eq!(policy(18), Some(Policy::Frequency(86400)));
+    assert_eq!(policy(30), Some(Policy::Keep(None)));
+    assert_eq!(policy(32), Some(Policy::Keep(Some(365))));
+}
+
+// Não publique uma alteração parcial nem peça ao serviço para recarregar
+// uma política que não foi salva. Releia também em caso de falha.
+fn finish_change(cfg: &IFhConfigMgr, changed: Result<()>) -> bool {
+    let saved = changed.and_then(|_| unsafe { cfg.SaveConfiguration() }).is_ok();
+    if saved {
+        reload();
+    } else {
+        a().msg = tr("Não foi possível ativar ou salvar a configuração do backup.");
+    }
+    refresh();
+    saved
+}
+
 fn options(scr: POINT) {
     unsafe {
         let a = a();
         let cfg = a.cfg.clone().unwrap();
         let (Ok(m), Ok(fq), Ok(keep)) = (CreatePopupMenu(), CreatePopupMenu(), CreatePopupMenu()) else { return };
-        let fv: [u64; 9] = [600, 900, 1200, 1800, 3600, 3 * 3600, 6 * 3600, 12 * 3600, 86400];
+        let fv = FREQUENCIES;
         let fnm = ["10 minutos", "15 minutos", "20 minutos", "30 minutos", "1 hora", "3 horas", "6 horas", "12 horas", "Diariamente"];
         for i in 0..9 {
             let t = wz(&tr(fnm[i]));
@@ -370,19 +413,14 @@ fn options(scr: POINT) {
         let _ = AppendMenuW(m, MF_POPUP, keep.0 as usize, pc(&t2));
         let c = TrackPopupMenu(m, TPM_RETURNCMD, scr.x, scr.y, 0, wnd(), None).0;
         let _ = DestroyMenu(m);
-        if (10..19).contains(&c) {
-            let _ = cfg.SetLocalPolicy(FH_FREQUENCY, fv[c as usize - 10]);
-        } else if c == 30 {
-            let _ = cfg.SetLocalPolicy(FH_RETENTION_TYPE, unl);
-        } else if (31..=33).contains(&c) {
-            let _ = cfg.SetLocalPolicy(FH_RETENTION_TYPE, ab);
-            let _ = cfg.SetLocalPolicy(FH_RETENTION_AGE, if c == 31 { 30 } else if c == 32 { 365 } else { 730 });
-        }
-        if c != 0 {
-            let _ = cfg.SaveConfiguration();
-            reload();
-            refresh();
-        }
+        let change = match policy(c) {
+            Some(Policy::Frequency(freq)) => cfg.SetLocalPolicy(FH_FREQUENCY, freq),
+            Some(Policy::Keep(None)) => cfg.SetLocalPolicy(FH_RETENTION_TYPE, unl),
+            Some(Policy::Keep(Some(days))) => cfg.SetLocalPolicy(FH_RETENTION_TYPE, ab)
+                .and_then(|_| cfg.SetLocalPolicy(FH_RETENTION_AGE, days)),
+            None => return,
+        };
+        finish_change(&cfg, change);
     }
 }
 
@@ -412,8 +450,7 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
             WM_SNAPSHOT => {
                 let result = SNAPSHOT.lock().unwrap().take();
                 if let Some((generation, snapshot)) = result {
-                    if generation == a().generation {
-                        apply_snapshot(snapshot);
+                    if generation == a().generation && apply_snapshot(snapshot) {
                         invalidate();
                     }
                 }
@@ -434,10 +471,8 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     match kind {
                         H::Toggle => {
                             if let Some(cfg) = cfg {
-                                let _ = cfg.SetBackupStatus(if a().status == FH_STATUS_ENABLED { FH_STATUS_DISABLED } else { FH_STATUS_ENABLED });
-                                let _ = cfg.SaveConfiguration();
-                                reload();
-                                refresh();
+                                let status = if a().status == FH_STATUS_ENABLED { FH_STATUS_DISABLED } else { FH_STATUS_ENABLED };
+                                finish_change(&cfg, cfg.SetBackupStatus(status));
                             }
                         }
                         H::Disk => choose_disk(scr),

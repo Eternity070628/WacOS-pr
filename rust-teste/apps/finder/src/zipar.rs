@@ -125,7 +125,7 @@ fn junta(w: &mut ZipWriter<File>, caminho: &Path, nome: &str, fora: &mut usize) 
             return Ok(());
         };
         let mut itens: Vec<_> = rd.flatten().collect();
-        itens.sort_by_key(|e| e.file_name().to_string_lossy().to_lowercase());
+        itens.sort_by_cached_key(|e| e.file_name().to_string_lossy().to_lowercase());
         for e in itens {
             let n = format!("{nome}/{}", e.file_name().to_string_lossy());
             junta(w, &e.path(), &n, fora)?;
