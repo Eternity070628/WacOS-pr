@@ -1,11 +1,20 @@
 //! Agrupe os índices uma vez por quadro. Datas são intervalos locais
 //! [início, próxima meia-noite), inclusive em dias de 23 ou 25 horas.
 
-use super::{add_days, App, Ev, RemItem};
+use super::{day_start, from_min, to_min, App, Ev, RemItem, DIA};
 use std::ops::Range;
 
 pub(super) fn boundaries(first: i64, count: usize) -> Vec<i64> {
-    (0..=count).map(|i| add_days(first, i as i32)).collect()
+    let mut local = from_min(first);
+    local.wHour = 12;
+    let noon = to_min(&local);
+    (0..=count).map(|i| day_start(noon + i as i64 * DIA)).collect()
+}
+
+/// Duração em dias civis, sem arredondar diferenças entre instantes locais.
+pub(super) fn month_lengths(year: u16) -> [i32; 12] {
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    [31, if leap { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
 }
 
 fn span(days: &[i64], start: i64, end: i64) -> Range<usize> {
@@ -78,6 +87,23 @@ pub(super) fn occupied(days: &[i64], app: &App) -> Vec<bool> {
 mod tests {
     use super::*;
     use crate::Cal;
+
+    #[test]
+    fn ano_civil_tem_um_limite_por_dia_inclusive_nos_seculos() {
+        for (year, n) in [(1900, 365), (2000, 366), (2024, 366), (2025, 365), (2100, 365)] {
+            let months = month_lengths(year);
+            assert_eq!(months.iter().sum::<i32>(), n);
+            let jan = to_min(&crate::SYSTEMTIME { wYear: year, wMonth: 1, wDay: 1, ..Default::default() });
+            let days = boundaries(jan, n as usize);
+            let mut i = 0;
+            for (m, length) in months.into_iter().enumerate() {
+                let first = from_min(days[i]);
+                assert_eq!((first.wYear, first.wMonth, first.wDay), (year, m as u16 + 1, 1));
+                i += length as usize;
+            }
+            assert_eq!(from_min(days[i]).wYear, year + 1);
+        }
+    }
 
     #[test]
     fn meias_noites_horario_de_verao_eventos_pontuais_e_calendario_oculto() {

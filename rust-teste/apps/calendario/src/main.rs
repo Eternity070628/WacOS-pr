@@ -625,20 +625,19 @@ fn paint_year(sz: (f32, f32), text_c: Cor, gray: Cor) {
     let today = day_start(now_min());
     let tn = from_min(today);
     let jan = to_min(&SYSTEMTIME { wYear: an.wYear, wMonth: 1, wDay: 1, ..Default::default() });
-    let boundaries = agenda::boundaries(jan, 366);
+    let months = agenda::month_lengths(an.wYear);
+    let boundaries = agenda::boundaries(jan, months.iter().sum::<i32>() as usize);
     let busy = agenda::occupied(&boundaries, a());
     let mut offset = 0;
-    for m in 0..12 {
+    for (index, days) in months.into_iter().enumerate() {
+        let m = index as i32;
         let x0 = 20.0 + (m % 4) as f32 * mw;
         let y0 = top + (m / 4) as f32 * mh;
         let mn = mes_cap(m + 1);
         let cur = an.wYear == tn.wYear && m + 1 == tn.wMonth as i32;
         text(&mn, tf("headday"), rf(x0 + 6.0, y0 + 4.0, x0 + mw - 10.0, y0 + 26.0), if cur { rgb(255, 59, 48, 1.0) } else { text_c });
-        let s1 = SYSTEMTIME { wYear: an.wYear, wMonth: (m + 1) as u16, wDay: 1, ..Default::default() };
-        let first = to_min(&s1);
-        let next = add_months(first, 1);
+        let first = boundaries[offset];
         let wd = (from_min(first).wDayOfWeek as i32 - a().first_dow + 7) % 7;
-        let days = ((day_start(next + 12 * 60) - first + 12 * 60) / DIA) as i32;
         let cw = (mw - 20.0) / 7.0;
         let ch = ((mh - 50.0) / 6.0).min(cw);
         for d in 0..7 {
