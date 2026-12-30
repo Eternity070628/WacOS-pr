@@ -1361,12 +1361,7 @@ fn apply_effects(h: HWND, dark: bool) {
     }
 }
 fn text_width(tf: &IDWriteTextFormat, s: &str) -> f32 {
-    unsafe {
-        let Ok(tl) = app2d::dw().CreateTextLayout(&w(s), tf, 10000.0, 100.0) else { return 0.0 };
-        let mut tm = DWRITE_TEXT_METRICS::default();
-        let _ = tl.GetMetrics(&mut tm);
-        tm.widthIncludingTrailingWhitespace
-    }
+    crate::texto::largura(app2d::dw(), tf, s)
 }
 fn make_format(size: f32, wt: DWRITE_FONT_WEIGHT) -> Option<IDWriteTextFormat> {
     // System 1: tudo em negrito, na fonte de traço reto do tema (desenhada sem suavização, em 1 bit)
@@ -2065,7 +2060,7 @@ unsafe fn paint_body(rt: &ID2D1RenderTarget, l: &Level, dk: bool, begin: bool, c
         }
         if m.header {
             if let Some(t) = &tf_hdr {
-                rt.DrawText(&w(&m.label), t, &trc, &hdr, D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+                crate::texto::desenhar(rt, app2d::dw(), &m.label, t, trc, &hdr, D2D1_DRAW_TEXT_OPTIONS_CLIP);
             }
             continue;
         }
@@ -2119,7 +2114,7 @@ unsafe fn paint_body(rt: &ID2D1RenderTarget, l: &Level, dk: bool, begin: bool, c
             &text
         };
         if let Some(t) = &tf {
-            rt.DrawText(&w(&m.label), t, &trc, fg, D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+            crate::texto::desenhar(rt, app2d::dw(), &m.label, t, trc, fg, D2D1_DRAW_TEXT_OPTIONS_CLIP);
             if !m.shortcut.is_empty() {
                 let sw = text_width(t, &m.shortcut);
                 // Sequoia: o atalho a 16 da borda direita, com ou sem submenu no menu (o text_r de 34 é só para a seta)
@@ -2134,7 +2129,7 @@ unsafe fn paint_body(rt: &ID2D1RenderTarget, l: &Level, dk: bool, begin: bool, c
                 } else {
                     &dim
                 };
-                rt.DrawText(&w(&m.shortcut), t, &sr, cor, D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+                crate::texto::desenhar(rt, app2d::dw(), &m.shortcut, t, sr, cor, D2D1_DRAW_TEXT_OPTIONS_CLIP);
             }
         }
         let cy = (r.top + r.bottom) / 2.0;

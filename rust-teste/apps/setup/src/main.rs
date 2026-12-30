@@ -2504,18 +2504,13 @@ fn text(s: &str, r: RectF, size: f32, c: Cor, wt: DWRITE_FONT_WEIGHT, title: boo
             let _ = f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         }
         if let Some(b) = brush(&rt(), c) {
-            rt().DrawText(&w(s), &f, &r, &b, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
+            comum::texto::desenhar(&rt(), dw(), s, &f, r, &b, D2D1_DRAW_TEXT_OPTIONS_NONE);
         }
     }
 }
 fn metrics(s: &str, wd: f32, size: f32, wt: DWRITE_FONT_WEIGHT) -> Option<DWRITE_TEXT_METRICS> {
     let f = fmt(size, wt, false, LEAD)?;
-    unsafe {
-        let l = dw().CreateTextLayout(&w(s), &f, wd, 10000.0).ok()?;
-        let mut m = DWRITE_TEXT_METRICS::default();
-        l.GetMetrics(&mut m).ok()?;
-        Some(m)
-    }
+    comum::texto::medidas(dw(), &f, s, wd, 10000.0)
 }
 fn text_h(s: &str, wd: f32, size: f32) -> f32 {
     metrics(s, wd, size, REG).map(|m| m.height).unwrap_or(size * 1.3)

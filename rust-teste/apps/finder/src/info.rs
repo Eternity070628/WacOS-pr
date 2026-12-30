@@ -569,8 +569,7 @@ unsafe fn txt(rt: &ID2D1RenderTarget, b: &ID2D1SolidColorBrush, t: &str, tf: &Op
         return;
     }
     b.SetColor(&c);
-    let tw = w(t);
-    rt.DrawText(&tw, tf, &r, b, D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+    comum::texto::desenhar(rt, app2d::dw(), t, tf, r, b, D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }
 unsafe fn chevron(rt: &ID2D1RenderTarget, b: &ID2D1SolidColorBrush, cx: f32, cy: f32, open: bool) {
     let (a, m, c) = if open { (pt(cx - 3.5, cy - 1.8), pt(cx, cy + 1.8), pt(cx + 3.5, cy - 1.8)) } else { (pt(cx - 1.8, cy - 3.5), pt(cx + 1.8, cy), pt(cx - 1.8, cy + 3.5)) };

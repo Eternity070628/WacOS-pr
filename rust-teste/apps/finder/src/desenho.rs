@@ -120,7 +120,7 @@ pub fn text(rt: &ID2D1RenderTarget, t: &str, tf: &IDWriteTextFormat, r: RectF, b
     if t.is_empty() {
         return;
     }
-    unsafe { rt.DrawText(&w(t), tf, &r, b, D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, DWRITE_MEASURING_MODE_NATURAL) }
+    comum::texto::desenhar(rt, app2d::dw(), t, tf, r, b, D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
 }
 pub fn br(c: &ID2D1SolidColorBrush) -> ID2D1Brush {
     c.cast().unwrap()
@@ -1057,12 +1057,7 @@ pub fn name_text(rt: &ID2D1RenderTarget, label: &str, tf: &IDWriteTextFormat, r:
     text(rt, &shown, tf, r, b);
 }
 pub fn text_width(t: &str, tf: &IDWriteTextFormat) -> f32 {
-    unsafe {
-        let Ok(l) = app2d::dw().CreateTextLayout(&w(t), tf, 4000.0, 40.0) else { return 0.0 };
-        let mut m = DWRITE_TEXT_METRICS::default();
-        let _ = l.GetMetrics(&mut m);
-        m.widthIncludingTrailingWhitespace
-    }
+    comum::texto::medidas(app2d::dw(), tf, t, 4000.0, 40.0).map_or(0.0, |m| m.widthIncludingTrailingWhitespace)
 }
 /// o estado da pílula dos modos de visão (Thumb do rust-glass)
 #[derive(Default)]

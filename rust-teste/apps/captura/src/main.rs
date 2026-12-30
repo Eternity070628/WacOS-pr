@@ -661,18 +661,13 @@ fn fmt(px: f32, wt: DWRITE_FONT_WEIGHT) -> IDWriteTextFormat {
     f
 }
 fn text_w(s: &str, f: &IDWriteTextFormat) -> f32 {
-    unsafe {
-        let Ok(l) = dw().CreateTextLayout(&w(s), f, 4000.0, 100.0) else { return 0.0 };
-        let mut m = DWRITE_TEXT_METRICS::default();
-        let _ = l.GetMetrics(&mut m);
-        m.widthIncludingTrailingWhitespace
-    }
+    comum::texto::medidas(dw(), f, s, 4000.0, 100.0).map_or(0.0, |m| m.widthIncludingTrailingWhitespace)
 }
 fn text(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, s: &str, f: &IDWriteTextFormat, r: RectF, c: Cor, al: DWRITE_TEXT_ALIGNMENT) {
     unsafe {
         let _ = comum::cjk::alinhar(f, al);
         br.SetColor(&c);
-        rt.DrawText(&w(s), f, &r, br, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
+        comum::texto::desenhar(rt, dw(), s, f, r, br, D2D1_DRAW_TEXT_OPTIONS_NONE);
     }
 }
 const LEAD: DWRITE_TEXT_ALIGNMENT = DWRITE_TEXT_ALIGNMENT_LEADING;

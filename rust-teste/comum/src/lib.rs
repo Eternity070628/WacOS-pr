@@ -61,6 +61,7 @@ pub mod substituicoes; // a lista das Substituições de Texto
 pub mod tahoe;
 pub mod telas_windows; // os valores do HKCU que escondem telas do Windows (Shell, alternar e desinstalar)
 pub mod tema;
+pub mod texto;
 pub mod temperatura;
 pub mod tempodetela;
 pub mod touch_keyboard;

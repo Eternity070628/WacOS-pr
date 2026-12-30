@@ -1026,16 +1026,11 @@ fn text(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, s: &str, f: &IDWriteT
     }
     unsafe {
         br.SetColor(&c);
-        rt.DrawText(&w(s), f, &r, br, D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+        comum::texto::desenhar(rt, dw(), s, f, r, br, D2D1_DRAW_TEXT_OPTIONS_CLIP);
     }
 }
 fn text_w(f: &IDWriteTextFormat, s: &str) -> f32 {
-    unsafe {
-        let Ok(l) = dw().CreateTextLayout(&w(s), f, 4000.0, 100.0) else { return 0.0 };
-        let mut m = DWRITE_TEXT_METRICS::default();
-        let _ = l.GetMetrics(&mut m);
-        m.widthIncludingTrailingWhitespace
-    }
+    comum::texto::medidas(dw(), f, s, 4000.0, 100.0).map_or(0.0, |m| m.widthIncludingTrailingWhitespace)
 }
 fn inr(r: &RectF, p: Ponto) -> bool {
     p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom

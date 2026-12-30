@@ -222,31 +222,10 @@ pub fn icon_family() -> String {
 }
 
 pub fn text_w(f: &IDWriteTextFormat, t: &str) -> f32 {
-    unsafe {
-        let v = w(t);
-        let Ok(l) = dw().CreateTextLayout(&v, f, 10000.0, 100.0) else { return 0.0 };
-        let mut m = DWRITE_TEXT_METRICS::default();
-        if l.GetMetrics(&mut m).is_ok() {
-            m.widthIncludingTrailingWhitespace
-        } else {
-            0.0
-        }
-    }
+    crate::texto::largura(dw(), f, t)
 }
-
 pub fn text(t: &str, f: &IDWriteTextFormat, r: RectF, c: Cor) {
-    if t.is_empty() {
-        return;
-    }
-    unsafe {
-        br().SetColor(&c);
-        // um ícone da Segoe vira o SF Symbol do macOS (ou o desenho próprio do WacOS)
-        if crate::simbolo::texto_icone(rt(), t, f, r, &br().cast().unwrap()) {
-            return;
-        }
-        // CLIP | ENABLE_COLOR_FONT (emojis em cor)
-        rt().DrawText(&w(t), f, &r, br(), D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, DWRITE_MEASURING_MODE_NATURAL);
-    }
+    text_opt(t, f, r, c, D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
 }
 pub fn fill(r: RectF, c: Cor, rad: f32) {
     unsafe {
@@ -1576,7 +1555,7 @@ pub fn text_opt(t: &str, f: &IDWriteTextFormat, r: RectF, c: Cor, op: D2D1_DRAW_
         if crate::simbolo::texto_icone(rt(), t, f, r, &br().cast().unwrap()) {
             return;
         }
-        rt().DrawText(&w(t), f, &r, br(), op, DWRITE_MEASURING_MODE_NATURAL);
+        crate::texto::desenhar(rt(), dw(), t, f, r, br(), op);
     }
 }
 pub fn clear(c: Cor) {

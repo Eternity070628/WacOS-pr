@@ -887,16 +887,11 @@ fn text(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, s: &str, tf: &IDWrite
     }
     unsafe {
         br.SetColor(&c);
-        rt.DrawText(&w(s), tf, &r, br, D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, DWRITE_MEASURING_MODE_NATURAL);
+        comum::texto::desenhar(rt, dw(), s, tf, r, br, D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
     }
 }
 fn text_w(tf: &IDWriteTextFormat, s: &str) -> f32 {
-    unsafe {
-        let Ok(l) = dw().CreateTextLayout(&w(s), tf, 4000.0, 100.0) else { return 0.0 };
-        let mut m = DWRITE_TEXT_METRICS::default();
-        let _ = l.GetMetrics(&mut m);
-        m.widthIncludingTrailingWhitespace
-    }
+    comum::texto::medidas(dw(), tf, s, 4000.0, 100.0).map_or(0.0, |m| m.widthIncludingTrailingWhitespace)
 }
 fn glyph(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, name: &str, cx: f32, cy: f32, w_: f32, h: f32, c: Cor) {
     unsafe {

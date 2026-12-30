@@ -1015,11 +1015,9 @@ pub fn text_raw(c: &Ctx, s: &str, r: RectF, tf: &IDWriteTextFormat, cor: Cor) {
         if comum::simbolo::texto_icone(&c.rt, s, tf, r, &c.br.cast().unwrap()) {
             return;
         }
-        c.rt.DrawText(&w(s), tf, &r, &c.br, D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, DWRITE_MEASURING_MODE_NATURAL);
+        comum::texto::desenhar(&c.rt, dw(), s, tf, r, &c.br, D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
     }
 }
-static TEXT_W_CACHE: Global<Option<HashMap<(usize, usize, String), f32>>> = Global::new(None);
-static TEXT_H_CACHE: Global<Option<HashMap<(usize, usize, u32, bool, String), f32>>> = Global::new(None);
 pub fn body_font() -> IDWriteTextFormat {
     a().f.body.clone()
 }
@@ -1030,22 +1028,7 @@ pub fn text_width_literal(s: &str, tf: &IDWriteTextFormat) -> f32 {
     if s.is_empty() {
         return 0.0;
     }
-    let key = (tf.as_raw() as usize, idioma::current() as usize, s.to_string());
-    let cache = TEXT_W_CACHE.get().get_or_insert_with(HashMap::new);
-    if let Some(&v) = cache.get(&key) {
-        return v;
-    }
-    let v = unsafe {
-        let Ok(l) = dw().CreateTextLayout(&w(s), tf, 4000.0, 100.0) else { return 0.0 };
-        let mut m = DWRITE_TEXT_METRICS::default();
-        let _ = l.GetMetrics(&mut m);
-        m.widthIncludingTrailingWhitespace
-    };
-    if cache.len() >= 4096 {
-        cache.clear();
-    }
-    cache.insert(key, v);
-    v
+    comum::texto::medidas(dw(), tf, s, 4000.0, 100.0).map_or(0.0, |m| m.widthIncludingTrailingWhitespace)
 }
 fn text_height(s: &str, tf: &IDWriteTextFormat, width: f32) -> f32 {
     text_height_impl(s, tf, width, false)
@@ -1057,25 +1040,7 @@ fn text_height_impl(s: &str, tf: &IDWriteTextFormat, width: f32, literal: bool) 
     if s.is_empty() {
         return 0.0;
     }
-    let w_clamped = width.max(10.0);
-    let key = (tf.as_raw() as usize, idioma::current() as usize, w_clamped.to_bits(), literal, s.to_string());
-    let cache = TEXT_H_CACHE.get().get_or_insert_with(HashMap::new);
-    if let Some(&v) = cache.get(&key) {
-        return v;
-    }
-    let v = unsafe {
-        let texto = w(if literal { s } else { tr_ref(s) });
-        let Ok(l) = dw().CreateTextLayout(&texto, tf, w_clamped, 4000.0) else { return 0.0 };
-        let _ = l.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-        let mut m = DWRITE_TEXT_METRICS::default();
-        let _ = l.GetMetrics(&mut m);
-        m.height
-    };
-    if cache.len() >= 4096 {
-        cache.clear();
-    }
-    cache.insert(key, v);
-    v
+    comum::texto::altura(dw(), tf, if literal { s } else { tr_ref(s) }, width.max(10.0), 4000.0)
 }
 pub fn fmt_center() -> IDWriteTextFormat {
     a().f.center.clone()

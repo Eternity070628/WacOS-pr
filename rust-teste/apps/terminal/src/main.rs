@@ -1511,12 +1511,7 @@ unsafe fn render_into(rt: &ID2D1RenderTarget) {
     }
     // título centrado com a pastinha azul antes
     let t = title_text();
-    let mut tw = 0.0;
-    if let Ok(tl) = dw().CreateTextLayout(&w(&t), &a().tf_title, 4000.0, TITLE_H) {
-        let mut m = DWRITE_TEXT_METRICS::default();
-        let _ = tl.GetMetrics(&mut m);
-        tw = m.widthIncludingTrailingWhitespace;
-    }
+    let tw = comum::texto::medidas(dw(), &a().tf_title, &t, 4000.0, TITLE_H).map_or(0.0, |m| m.widthIncludingTrailingWhitespace);
     let folder = !a().scr.cwd.is_empty();
     let total = tw + if folder { 22.0 } else { 0.0 };
     // a faixa dos três botões à esquerda (72) e 12 de margem; com semaforos_direita=1 a esquerda fica livre
@@ -1533,7 +1528,7 @@ unsafe fn render_into(rt: &ID2D1RenderTarget) {
         tx += 22.0;
     }
     br.SetColor(&col(1.0, 1.0, 1.0, if active { 0.72 } else { 0.40 }));
-    rt.DrawText(&w(&t), &a().tf_title, &rf(tx, 0.0, sw - 10.0, TITLE_H), &br, D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+    comum::texto::desenhar(rt, dw(), &t, &a().tf_title, rf(tx, 0.0, sw - 10.0, TITLE_H), &br, D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }
 fn render() {
     unsafe {

@@ -2182,17 +2182,7 @@ pub fn format_face(face: &str, size: f32, wt: DWRITE_FONT_WEIGHT) -> IDWriteText
     }
 }
 pub fn text_width(tf: &IDWriteTextFormat, s: &str) -> f32 {
-    unsafe {
-        let ws = w(s);
-        match dw().CreateTextLayout(&ws, tf, 10000.0, 100.0) {
-            Ok(tl) => {
-                let mut m = DWRITE_TEXT_METRICS::default();
-                let _ = tl.GetMetrics(&mut m);
-                m.widthIncludingTrailingWhitespace
-            }
-            Err(_) => 0.0,
-        }
-    }
+    comum::texto::largura(dw(), tf, s)
 }
 /// texto num retângulo (com recorte)
 pub unsafe fn text(rt: &ID2D1RenderTarget, s: &str, tf: &IDWriteTextFormat, r: RectF, b: &ID2D1Brush) {
@@ -2203,8 +2193,7 @@ pub unsafe fn text(rt: &ID2D1RenderTarget, s: &str, tf: &IDWriteTextFormat, r: R
     if comum::simbolo::texto_icone(rt, s, tf, r, b) {
         return;
     }
-    let ws = w(s);
-    rt.DrawText(&ws, tf, &r, b, D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+    comum::texto::desenhar(rt, dw(), s, tf, r, b, D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }
 pub fn bitmap(rt: &ID2D1RenderTarget, w: u32, h: u32, bgra: &[u8]) -> Option<ID2D1Bitmap> {
     if w == 0 || h == 0 || bgra.len() < (w * h * 4) as usize {

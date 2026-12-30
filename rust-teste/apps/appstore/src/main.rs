@@ -345,16 +345,7 @@ fn estrelas(x: f32, cy: f32, tam: f32, nota: f32, cor: Cor) {
     }
 }
 fn texto_alto(t: &str, f: &IDWriteTextFormat, larg: f32) -> f32 {
-    unsafe {
-        let v = w(t);
-        let Ok(l) = dw().CreateTextLayout(&v, f, larg.max(1.0), 100000.0) else { return 0.0 };
-        let mut m = DWRITE_TEXT_METRICS::default();
-        if l.GetMetrics(&mut m).is_ok() {
-            m.height
-        } else {
-            0.0
-        }
-    }
+    comum::texto::medidas(dw(), f, t, larg.max(1.0), 100000.0).map_or(0.0, |m| m.height)
 }
 
 /// instalado: pelo id da Store no winget, pela família do pacote (o mesmo registro que a Store lê) ou, para os apps
