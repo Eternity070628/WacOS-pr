@@ -194,22 +194,33 @@ pub fn deserialize(s: &str) -> Vec<Para> {
         let line = line.strip_suffix('\r').unwrap_or(line);
         let Some(b1) = line.find('|') else { continue };
         let Some(b2) = line[b1 + 1..].find('|').map(|x| x + b1 + 1) else { continue };
-        let n: Vec<i32> = line[..b1].split(',').map(|x| x.trim().parse().unwrap_or(0)).collect();
-        let g = |i: usize, d: i32| n.get(i).copied().unwrap_or(d);
+        let mut campos = line[..b1].split(',').map(|x| x.trim().parse::<i32>().unwrap_or(0));
+        let mut g = |d: i32| campos.next().unwrap_or(d);
         let mut p = Para {
-            style: g(0, 3).clamp(0, 4) as u8,
-            list: g(1, 0).clamp(0, 4) as u8,
-            indent: g(2, 0).clamp(0, 8) as u8,
-            checked: g(3, 0) != 0,
-            collapsed: g(4, 0) != 0,
-            kind: g(5, 0).clamp(0, 2) as u8,
+            style: g(3).clamp(0, 4) as u8,
+            list: g(0).clamp(0, 4) as u8,
+            indent: g(0).clamp(0, 8) as u8,
+            checked: g(0) != 0,
+            collapsed: g(0) != 0,
+            kind: g(0).clamp(0, 2) as u8,
             text: unesc(&line[b2 + 1..]).encode_utf16().collect(),
             ..Default::default()
         };
+        // Uma posição por unidade UTF-16. Nunca reserve memória com base
+        // nas contagens do arquivo, que podem estar truncadas ou corrompidas.
+        if p.kind != K_FILE {
+            p.at.resize(p.text.len(), 0);
+        }
+        let mut restantes = &mut p.at[..];
         for run in line[b1 + 1..b2].split(';').filter(|r| !r.is_empty()) {
+            if restantes.is_empty() {
+                break;
+            }
             if let Some((v, c)) = run.split_once(':') {
                 if let (Ok(v), Ok(c)) = (u8::from_str_radix(v, 16), c.parse::<usize>()) {
-                    p.at.extend(std::iter::repeat(v).take(c));
+                    let (trecho, resto) = restantes.split_at_mut(c.min(restantes.len()));
+                    trecho.fill(v);
+                    restantes = resto;
                 }
             }
         }
@@ -217,9 +228,7 @@ pub fn deserialize(s: &str) -> Vec<Para> {
             let t = String::from_utf16_lossy(&p.text);
             p.src = if std::path::Path::new(&t).is_relative() { format!("{}\\{t}", data_dir()) } else { t };
             p.text.clear();
-            p.at.clear();
         }
-        p.at.resize(p.text.len(), 0);
         ps.push(p);
     }
     if ps.is_empty() {
@@ -245,11 +254,7 @@ fn read_file(path: &str) -> Option<String> {
 }
 /// grava num .tmp e troca (nunca deixa um arquivo pela metade)
 fn write_file(path: &str, s: &str) -> bool {
-    let tmp = format!("{path}.tmp");
-    if std::fs::write(&tmp, s.as_bytes()).is_err() {
-        return false;
-    }
-    std::fs::rename(&tmp, path).is_ok()
+    comum::arquivo::substituir(std::path::Path::new(path), s.as_bytes()).is_ok()
 }
 #[test]
 fn failed_write_does_not_replace_note() {
@@ -257,12 +262,14 @@ fn failed_write_does_not_replace_note() {
     std::fs::create_dir(&dir).unwrap();
     let path = dir.join("previous.nota");
     std::fs::write(&path, "previous").unwrap();
-    let blocked = dir.join("previous.nota.tmp");
-    std::fs::create_dir(&blocked).unwrap();
+    // Nega a substituição no destino, independentemente do nome do temporário.
+    use std::os::windows::fs::OpenOptionsExt;
+    let blocked = std::fs::OpenOptions::new().read(true).share_mode(1).open(&path).unwrap();
     assert!(!write_file(path.to_str().unwrap(), "new"));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "previous");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    drop(blocked);
     std::fs::remove_file(path).unwrap();
-    std::fs::remove_dir(blocked).unwrap();
     std::fs::remove_dir(dir).unwrap();
 }
 
@@ -273,9 +280,9 @@ fn mtime(path: &str) -> u64 {
 /// lê um .nota (None se estiver estragado ou se já passou 30 dias em Apagadas Recentemente: aí apaga)
 fn read_note(path: &str, id: &str, disk_time: u64, folders: &[NFolder]) -> Option<Box<Note>> {
     let txt = read_file(path)?;
-    let sep = txt.find("\n---\n")?;
+    let (cabecalho, corpo) = txt.split_once("\n---\n").or_else(|| txt.split_once("\n---\r\n"))?;
     let mut n = Box::new(Note { id: id.to_string(), disk_time, ..Default::default() });
-    for line in txt[..sep].lines() {
+    for line in cabecalho.lines() {
         let Some((k, v)) = line.trim_end_matches('\r').split_once('=') else { continue };
         match k {
             "pasta" => n.folder = v.into(),
@@ -287,7 +294,7 @@ fn read_note(path: &str, id: &str, disk_time: u64, folders: &[NFolder]) -> Optio
             _ => {}
         }
     }
-    n.paras = deserialize(&txt[sep + 5..]);
+    n.paras = deserialize(corpo);
     if n.folder.is_empty() || (n.folder != "apagadas" && !folders.iter().any(|f| f.id == n.folder)) {
         n.folder = "notas".into();
     }
@@ -902,6 +909,25 @@ mod testes {
         assert!(!nota(vec![Para { kind: K_ROW, ..linha("") }]).empty());
         assert!(!nota(vec![linha("a")]).empty());
     }
+    #[test]
+    fn atributos_limitados_ao_texto_utf16() {
+        let ps = deserialize("3,0,0,0,0|1:2;2:1000000;3:3;|😀ç\r\n3,0,0,0,0|1:1;|ab");
+        assert_eq!(ps[0].at, [1, 1, 2]);
+        assert!(ps[0].at.capacity() < 128);
+        assert_eq!(ps[1].at, [1, 0]);
+    }
+
+    #[test]
+    fn le_arquivo_com_finais_de_linha_do_windows() {
+        let p = std::env::temp_dir().join(format!("wacos-crlf-{}.nota", std::process::id()));
+        std::fs::write(&p, "pasta=notas\r\nfixada=1\r\n---\r\n3,0,0,0,0||título\r\n").unwrap();
+        let nota = read_note(p.to_str().unwrap(), "1", 0, &[]);
+        std::fs::remove_file(p).unwrap();
+        let nota = nota.unwrap();
+        assert!(nota.pinned);
+        assert_eq!(String::from_utf16_lossy(&nota.paras[0].text), "título");
+    }
+
     #[test]
     fn serializa() {
         let mut p = linha("Olá\tmundo");

@@ -7,10 +7,8 @@
 //!   MOVEFILE_REPLACE_EXISTING (o mesmo que o C++ faz à mão), com as mesmas 5 tentativas.
 
 use std::collections::BTreeMap;
-use std::ffi::OsStr;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::windows::core::PCWSTR;
 use crate::windows::Win32::Foundation::{CloseHandle, HANDLE};
@@ -19,7 +17,6 @@ use crate::windows::Win32::System::Threading::{CreateMutexW, ReleaseMutex, WaitF
 const BOM: char = '\u{feff}';
 /// Bound UI waits. Never publish an unlocked read-modify-write.
 const TEMPO_TRAVA_MS: u32 = 250;
-static CONTADOR_TEMP: AtomicU64 = AtomicU64::new(0);
 
 struct TravaAjustes(HANDLE);
 
@@ -162,37 +159,7 @@ pub fn com_trava<T, F: FnOnce() -> T>(f: F) -> io::Result<T> {
 
 /// Gravação atômica genérica sem trava entre processos: arquivo temporário único + sync + troca com novas tentativas.
 pub fn gravar_texto_atomico_sem_trava(caminho: &Path, dados: &[u8]) -> io::Result<()> {
-    let nome = caminho.file_name().unwrap_or_else(|| OsStr::new("ajustes.txt"));
-    let pasta = caminho.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
-    let (tmp, mut arquivo) = loop {
-        let mut nome_tmp = nome.to_os_string();
-        let seq = CONTADOR_TEMP.fetch_add(1, Ordering::Relaxed);
-        nome_tmp.push(format!(".{}.{}.tmp", std::process::id(), seq));
-        let tmp = pasta.join(nome_tmp);
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
-            Ok(f) => break (tmp, f),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e),
-        }
-    };
-    if let Err(e) = arquivo.write_all(dados).and_then(|_| arquivo.sync_all()) {
-        drop(arquivo);
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e);
-    }
-    drop(arquivo);
-    let mut ultimo = None;
-    for _ in 0..5 {
-        match std::fs::rename(&tmp, caminho) {
-            Ok(()) => return Ok(()),
-            Err(e) => {
-                ultimo = Some(e);
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
-        }
-    }
-    let _ = std::fs::remove_file(&tmp);
-    Err(ultimo.unwrap())
+    crate::arquivo::sincronizado(caminho, dados)
 }
 
 /// Gravação atômica sob `WacOS_Ajustes_Lock` (para `ajustes.txt` e `Abrir Com`).

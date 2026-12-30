@@ -89,13 +89,13 @@ fn ler(n: &str) -> Vec<String> {
 }
 /// grava inteiro (num .tmp e troca, para não perder o arquivo se cair no meio)
 fn gravar(n: &str, linhas: &[String]) {
-    let p = arq(n);
-    let tmp = p.with_extension("tmp");
+    let _ = gravar_em(&arq(n), linhas);
+}
+
+fn gravar_em(p: &std::path::Path, linhas: &[String]) -> std::io::Result<()> {
     let mut s = linhas.join("\r\n");
     s.push_str("\r\n");
-    if std::fs::write(&tmp, s).is_ok() {
-        let _ = std::fs::rename(&tmp, &p);
-    }
+    comum::arquivo::substituir(p, s.as_bytes())
 }
 fn limpa(s: &str) -> String {
     s.replace(['\t', '\r', '\n'], " ")
@@ -256,8 +256,10 @@ pub fn importar_html(s: &str) -> Vec<Link> {
 }
 
 pub fn historico() -> Vec<Link> {
-    let mut v: Vec<Link> = ler("historico.txt")
-        .iter()
+    // Percorra o buffer original, sem copiar cada linha antes de separá-la.
+    let Ok(txt) = std::fs::read_to_string(arq("historico.txt")) else { return Vec::new() };
+    txt.lines()
+        .rev()
         .filter_map(|x| {
             let mut p = x.splitn(3, '\t');
             let q = p.next()?.parse().ok()?;
@@ -265,9 +267,7 @@ pub fn historico() -> Vec<Link> {
             let u = p.next()?.to_string();
             Some(Link { titulo: t, url: u, quando: q, ..Default::default() })
         })
-        .collect();
-    v.reverse();
-    v
+        .collect()
 }
 pub fn anotar_visita(titulo: &str, url: &str) {
     use std::io::Write;
@@ -393,7 +393,7 @@ pub fn podar_historico(dias: i64) {
     if dias <= 0 {
         return;
     }
-    let limite = agora() - dias * 86400;
+    let limite = agora().saturating_sub(dias.saturating_mul(86400));
     let l = ler("historico.txt");
     let v: Vec<String> = l.iter().filter(|x| x.split('\t').next().and_then(|q| q.parse::<i64>().ok()).is_some_and(|q| q >= limite)).cloned().collect();
     if v.len() != l.len() {
@@ -424,18 +424,28 @@ pub fn limpar_historico_desde(desde: i64) {
 }
 /// os sites mais visitados (por domínio), para a Página Inicial
 pub fn frequentes(h: &[Link], n: usize) -> Vec<Link> {
-    let mut cont: HashMap<String, (usize, Link)> = HashMap::new();
+    if n == 0 {
+        return Vec::new();
+    }
+    let mut cont: HashMap<String, (usize, &Link)> = HashMap::new();
     for l in h {
         let d = dominio(&l.url);
         if d.is_empty() {
             continue;
         }
-        let e = cont.entry(d).or_insert((0, l.clone()));
+        let e = cont.entry(d).or_insert((0, l));
         e.0 += 1;
     }
-    let mut v: Vec<(usize, Link)> = cont.into_values().collect();
-    v.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.quando.cmp(&a.1.quando)));
-    v.into_iter().take(n).map(|x| x.1).collect()
+    let mut v: Vec<_> = cont.into_values().collect();
+    let ordem = |a: &(usize, &Link), b: &(usize, &Link)| {
+        b.0.cmp(&a.0).then_with(|| b.1.quando.cmp(&a.1.quando)).then_with(|| a.1.url.cmp(&b.1.url))
+    };
+    if v.len() > n {
+        v.select_nth_unstable_by(n, ordem);
+        v.truncate(n);
+    }
+    v.sort_unstable_by(ordem);
+    v.into_iter().map(|x| x.1.clone()).collect()
 }
 
 /// (esquema, máquina, porta) de um endereço http(s), em minúsculas; None para o resto. A máquina IPv6 fica com os colchetes
@@ -953,15 +963,25 @@ fn pasta_sessao() -> PathBuf {
     let _ = std::fs::create_dir_all(&p);
     p
 }
+// Arquivos temporários e pastas não devem aparecer como janelas na restauração.
+fn janelas(dir: &std::path::Path) -> std::io::Result<Vec<PathBuf>> {
+    let mut arqs = Vec::new();
+    for e in std::fs::read_dir(dir)? {
+        let e = e?;
+        let p = e.path();
+        if p.extension().is_some_and(|x| x == "txt") && e.file_type()?.is_file() {
+            arqs.push(p);
+        }
+    }
+    arqs.sort();
+    Ok(arqs)
+}
+
 pub fn sessao() -> Vec<String> {
     let mut v: Vec<String> = ler("sessao.txt").into_iter().filter(|s| !s.trim().is_empty()).collect();
-    if let Ok(rd) = std::fs::read_dir(pasta_sessao()) {
-        let mut arqs: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
-        arqs.sort();
-        for a in arqs {
-            if let Ok(s) = std::fs::read_to_string(&a) {
-                v.extend(s.lines().filter(|l| !l.trim().is_empty()).map(str::to_string));
-            }
+    for a in janelas(&pasta_sessao()).unwrap_or_default() {
+        if let Ok(s) = std::fs::read_to_string(a) {
+            v.extend(s.lines().filter(|l| !l.trim().is_empty()).map(str::to_string));
         }
     }
     v
@@ -972,7 +992,8 @@ pub fn salvar_sessao_janela(id: u32, v: &[String]) {
     if v.is_empty() {
         let _ = std::fs::remove_file(p);
     } else {
-        let _ = std::fs::write(p, v.iter().map(|s| limpa(s)).collect::<Vec<_>>().join("\r\n"));
+        let dados = v.iter().map(|s| limpa(s)).collect::<Vec<_>>().join("\r\n");
+        let _ = comum::arquivo::substituir(&p, dados.as_bytes());
     }
 }
 /// esta janela foi fechada de propósito (ficaram outras): não volta na próxima abertura
@@ -982,23 +1003,49 @@ pub fn apagar_sessao_janela(id: u32) {
 /// a 1ª janela do perfil abriu: os arquivos das janelas da última vez viram "a sessão anterior" (sessao.txt,
 /// substituindo a de antes). Sem isso as sessões de várias aberturas se somavam no "Reabrir todas as janelas"
 pub fn virar_sessao_anterior() {
-    let Ok(rd) = std::fs::read_dir(pasta_sessao()) else { return };
-    let mut arqs: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "txt")).collect();
+    let _ = consolidar(&pasta_sessao(), &arq("sessao.txt"));
+}
+
+// Descarte originais somente depois de ler TODAS as janelas e publicar a sessão.
+fn consolidar(dir: &std::path::Path, destino: &std::path::Path) -> std::io::Result<()> {
+    let arqs = janelas(dir)?;
     if arqs.is_empty() {
-        return;
+        return Ok(());
     }
-    arqs.sort();
-    let mut v: Vec<String> = Vec::new();
+    let mut v = Vec::new();
     for a in &arqs {
-        if let Ok(s) = std::fs::read_to_string(a) {
-            v.extend(s.lines().filter(|l| !l.trim().is_empty()).map(str::to_string));
-        }
+        let s = std::fs::read_to_string(a)?;
+        v.extend(s.lines().filter(|l| !l.trim().is_empty()).map(str::to_string));
     }
-    gravar("sessao.txt", &v);
-    for a in &arqs {
+    gravar_em(destino, &v)?;
+    for a in arqs {
         let _ = std::fs::remove_file(a);
     }
+    Ok(())
 }
+
+#[test]
+fn sessao_preserva_janelas_se_a_leitura_ou_a_gravacao_falhar() {
+    let raiz = std::env::temp_dir().join(format!("wacos-abas-{}", std::process::id()));
+    let dir = raiz.join("janelas");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (a, b, tmp, dest) = (dir.join("1.txt"), dir.join("2.txt"), dir.join("2.tmp"), raiz.join("anterior.txt"));
+    std::fs::write(&a, "a\r\n\nb").unwrap();
+    std::fs::write(&b, [0xff]).unwrap();
+    std::fs::write(&tmp, "outra").unwrap();
+    std::fs::write(&dest, "antes").unwrap();
+    assert!(consolidar(&dir, &dest).is_err());
+    assert!(a.exists() && b.exists());
+    assert_eq!(std::fs::read_to_string(&dest).unwrap(), "antes");
+    std::fs::write(&b, "c").unwrap();
+    assert!(consolidar(&dir, &raiz).is_err());
+    assert!(a.exists() && b.exists());
+    consolidar(&dir, &dest).unwrap();
+    assert_eq!(std::fs::read_to_string(&dest).unwrap(), "a\r\nb\r\nc\r\n");
+    assert!(!a.exists() && !b.exists() && tmp.exists());
+    std::fs::remove_dir_all(raiz).unwrap();
+}
+
 /// a sessão foi reaberta: começa uma nova
 pub fn limpar_sessao() {
     let _ = std::fs::remove_file(arq("sessao.txt"));
@@ -1008,40 +1055,59 @@ pub fn limpar_sessao() {
 /// sugestões do campo de endereço: favoritos e histórico que batem com o que foi digitado
 pub fn sugestoes(q: &str, favs: &[Link], hist: &[Link], max: usize) -> Vec<Link> {
     let q = q.trim().to_lowercase();
-    if q.is_empty() {
+    if q.is_empty() || max == 0 {
         return Vec::new();
     }
-    let mut vistos = std::collections::HashSet::new();
-    let mut pontos: Vec<(i32, Link)> = Vec::new();
-    let mut freq: std::collections::HashMap<String, i32> = std::collections::HashMap::new();
+    // Uma chave emprestada por endereço. Marcar a entrada ao visitar também
+    // exclui duplicatas sem uma segunda tabela de strings.
+    let mut freq: HashMap<&str, (u8, bool)> = HashMap::new();
     for l in hist {
-        *freq.entry(l.url.clone()).or_default() += 1;
+        let n = &mut freq.entry(l.url.as_str()).or_default().0;
+        *n = (*n + 1).min(30);
     }
-    for (fav, l) in favs.iter().map(|l| (true, l)).chain(hist.iter().map(|l| (false, l))) {
-        if !vistos.insert(l.url.clone()) {
+    let mut pontos = Vec::new();
+    for (ordem, l) in favs.iter().chain(hist).enumerate() {
+        let (n, visto) = freq.entry(l.url.as_str()).or_default();
+        if std::mem::replace(visto, true) {
             continue;
         }
-        let d = dominio(&l.url).to_lowercase();
-        let d_sem = d.trim_start_matches("www.").to_string();
-        let t = l.titulo.to_lowercase();
-        let u = l.url.to_lowercase();
-        let mut p = if d_sem.starts_with(&q) || d.starts_with(&q) {
+        let d = dominio(&l.url);
+        let base = if d.trim_start_matches("www.").starts_with(&q) || d.starts_with(&q) {
             100
-        } else if t.split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(&q)) {
-            60
-        } else if u.contains(&q) || t.contains(&q) {
-            30
         } else {
-            continue;
+            let t = l.titulo.to_lowercase();
+            if t.split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(&q)) {
+                60
+            } else if t.contains(&q) || l.url.to_lowercase().contains(&q) {
+                30
+            } else {
+                continue;
+            }
         };
-        if fav {
-            p += 20;
-        }
-        p += freq.get(&l.url).copied().unwrap_or(0).min(30);
-        pontos.push((p, l.clone()));
+        let nota = base + if ordem < favs.len() { 20 } else { 0 } + *n as i32;
+        pontos.push((std::cmp::Reverse(nota), ordem, l));
     }
-    pontos.sort_by(|a, b| b.0.cmp(&a.0));
-    pontos.into_iter().take(max).map(|x| x.1).collect()
+    // O índice original desempata como a antiga ordenação estável.
+    if pontos.len() > max {
+        pontos.select_nth_unstable_by_key(max, |x| (x.0, x.1));
+        pontos.truncate(max);
+    }
+    pontos.sort_unstable_by_key(|x| (x.0, x.1));
+    pontos.into_iter().map(|(_, _, l)| l.clone()).collect()
+}
+
+#[test]
+fn sugestoes_preservam_favoritos_frequencia_e_desempate() {
+    let link = |d: &str, t: &str| Link { url: format!("https://{d}.example/"), titulo: t.into(), ..Default::default() };
+    let favs = [link("site", "Favorito")];
+    let mut h = vec![link("site", "Antigo"), link("sinal", "B"), link("sim", "C"), link("xyz", "Visite Síria")];
+    h.extend(std::iter::repeat_n(link("silva", "D"), 300));
+    let nomes = |q, n| sugestoes(q, &favs, &h, n).into_iter().map(|l| l.titulo).collect::<Vec<_>>();
+    assert!(nomes("si", 0).is_empty());
+    assert_eq!(nomes(" Si ", 3), ["D", "Favorito", "B"]);
+    assert_eq!(nomes("sí", 8), ["Visite Síria"]);
+    assert_eq!(nomes("si", 8), ["D", "Favorito", "B", "C", "Visite Síria"]);
+    assert_eq!(frequentes(&h, 1)[0].titulo, "D");
 }
 
 /// a URL da busca no motor escolhido (a linha "Buscar" das sugestões)

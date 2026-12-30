@@ -61,10 +61,7 @@ pub fn gravar_uso(d: &str, u: &Uso) {
     v.sort();
     let s: String = v.into_iter().map(|((h, p), sec)| format!("{sec}\t{h}\t{p}\n")).collect();
     let fim = dir.join(format!("{d}.txt"));
-    let tmp = dir.join(format!("{d}.tmp"));
-    if std::fs::write(&tmp, s).is_ok() {
-        let _ = std::fs::rename(&tmp, &fim);
-    }
+    let _ = crate::arquivo::substituir(&fim, s.as_bytes());
 }
 
 /// o uso por app (soma das horas)
