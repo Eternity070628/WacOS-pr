@@ -85,7 +85,7 @@ fn agora() -> u64 {
 }
 unsafe fn text(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, t: &str, r: RectF, tf: &IDWriteTextFormat, c: Cor) {
     br.SetColor(&c);
-    dc.DrawText(&w(t), tf, &r, br, D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+    comum::texto::desenhar(dc, crate::ui::dw(), t, tf, r, br, D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }
 fn layer(dc: &ID2D1DeviceContext, op: f32) {
     let lp = D2D1_LAYER_PARAMETERS1 { contentBounds: rf(-1e7, -1e7, 1e7, 1e7), geometricMask: std::mem::ManuallyDrop::new(None), maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, maskTransform: mat::ident(), opacity: op, opacityBrush: std::mem::ManuallyDrop::new(None), layerOptions: D2D1_LAYER_OPTIONS1_NONE };
@@ -133,7 +133,7 @@ unsafe fn paint_on(dc: &ID2D1DeviceContext, fade: f32) {
         }
     };
     // o título
-    text(dc, &br, &tr("Foco"), rf(M, 0.0, mw - M, TITULO_H), &tf_tit, p.text);
+    text(dc, &br, tr_ref("Foco"), rf(M, 0.0, mw - M, TITULO_H), &tf_tit, p.text);
     let mut y = TITULO_H;
     sep(y);
     y += 1.0 + SEP_GAP;
@@ -148,10 +148,10 @@ unsafe fn paint_on(dc: &ID2D1DeviceContext, fade: f32) {
     let bb: ID2D1Brush = br.cast().unwrap();
     let _ = comum::simbolo::draw(&rt, "moon.fill", rf(cx - 6.5, cy - 6.5, cx + 6.5, cy + 6.5), &bb);
     if on && ate > 0 {
-        text(dc, &br, &tr("Não Perturbe"), rf(TXT, cy - 16.0, mw - M, cy + 1.0), &tf, p.text);
+        text(dc, &br, tr_ref("Não Perturbe"), rf(TXT, cy - 16.0, mw - M, cy + 1.0), &tf, p.text);
         text(dc, &br, &format!("{} {}", tr("Até"), menubar::foco_hora(ate)), rf(TXT, cy + 1.0, mw - M, cy + 15.0), &tf_sub, p.text2);
     } else {
-        text(dc, &br, &tr("Não Perturbe"), rf(TXT, y, mw - M, y + DND_H), &tf, p.text);
+        text(dc, &br, tr_ref("Não Perturbe"), rf(TXT, y, mw - M, y + DND_H), &tf, p.text);
     }
     y += DND_H;
     // as durações, alinhadas com o nome
@@ -165,7 +165,7 @@ unsafe fn paint_on(dc: &ID2D1DeviceContext, fade: f32) {
     sep(y);
     y += 1.0 + SEP_GAP;
     realce(Alvo::Ajustes, y, y + AJ_H);
-    text(dc, &br, &tr("Ajustes de Foco…"), rf(M, y, mw - M, y + AJ_H), &tf, p.text);
+    text(dc, &br, tr_ref("Ajustes de Foco…"), rf(M, y, mw - M, y + AJ_H), &tf, p.text);
     dc.PopLayer();
 }
 fn paint() {

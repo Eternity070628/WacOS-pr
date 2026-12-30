@@ -84,7 +84,7 @@ pub unsafe fn draw_picker(rt: &ID2D1RenderTarget, pal: &Palette, b: &ID2D1SolidC
         let (_, h) = client_dip();
         let y = h - s().lay.status_h / 2.0;
         b.SetColor(&pal.text2);
-        text(rt, &tr("Salvar como:"), &tfs, rf(s().lay.sidebar_w + 12.0, y - 13.0, s().lay.sidebar_w + 96.0, y + 13.0), &bb);
+        text(rt, tr_ref("Salvar como:"), &tfs, rf(s().lay.sidebar_w + 12.0, y - 13.0, s().lay.sidebar_w + 96.0, y + 13.0), &bb);
         let nr = name_rect();
         let fr = if s().tahoe { (nr.bottom - nr.top) / 2.0 } else { 6.0 };
         fill_rr(rt, b, nr, fr, pal.field);

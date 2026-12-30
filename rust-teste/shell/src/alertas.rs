@@ -314,13 +314,7 @@ fn linhas(t: &str, negrito: bool, size: f32) -> f32 {
         return 0.0;
     }
     let f = fmt(size, if negrito { DWRITE_FONT_WEIGHT_BOLD } else { DWRITE_FONT_WEIGHT_NORMAL }, DWRITE_TEXT_ALIGNMENT_CENTER, true);
-    unsafe {
-        ui::dw().CreateTextLayout(&w(t), &f, aw() - 2.0 * APAD, 4000.0).ok().and_then(|l| {
-            let mut m = DWRITE_TEXT_METRICS::default();
-            l.GetMetrics(&mut m).ok().map(|_| m.lineCount.max(1) as f32)
-        })
-    }
-    .unwrap_or(1.0)
+    comum::texto::medidas(ui::dw(), &f, t, aw() - 2.0 * APAD, 4000.0).map_or(1.0, |m| m.lineCount.max(1) as f32)
 }
 /// Sequoia: a 1ª linha de base do título, a 1ª da mensagem (0 sem mensagem) e o topo dos botões
 fn seq_y() -> (f32, f32, f32) {
@@ -433,16 +427,10 @@ fn text_h(s_: &str, tf: &IDWriteTextFormat, width: f32) -> f32 {
     if s_.is_empty() {
         return 0.0;
     }
-    unsafe {
-        ui::dw().CreateTextLayout(&w(s_), tf, width, 4000.0).ok().and_then(|l| {
-            let mut m = DWRITE_TEXT_METRICS::default();
-            l.GetMetrics(&mut m).ok().map(|_| m.height)
-        })
-    }
-    .unwrap_or(0.0)
+    comum::texto::medidas(ui::dw(), tf, s_, width, 4000.0).map_or(0.0, |m| m.height)
 }
 unsafe fn txt(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, t: &str, tf: &IDWriteTextFormat, r: RectF) {
-    dc.DrawText(&w(t), tf, &r, br, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
+    comum::texto::desenhar(dc, crate::ui::dw(), t, tf, r, br, D2D1_DRAW_TEXT_OPTIONS_NONE);
 }
 fn info_rolavel() -> bool {
     let st = g();

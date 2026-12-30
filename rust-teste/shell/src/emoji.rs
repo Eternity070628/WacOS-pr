@@ -190,7 +190,7 @@ fn fmt(size: f32, wt: DWRITE_FONT_WEIGHT) -> IDWriteTextFormat {
 }
 unsafe fn txt(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, t: &str, tf: &IDWriteTextFormat, r: RectF, c: Cor) {
     br.SetColor(&c);
-    dc.DrawText(&w(t), tf, &r, br, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+    comum::texto::desenhar(dc, crate::ui::dw(), t, tf, r, br, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }
 unsafe fn desenha(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush) {
     let st = g();
@@ -210,7 +210,7 @@ unsafe fn desenha(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush) {
     let _ = tfb.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     let dentro = rf(b.left + 28.0, b.top, b.right - 10.0, b.bottom);
     if st.busca.is_empty() {
-        txt(dc, br, &tr("Buscar"), &tfb, dentro, fraco);
+        txt(dc, br, tr_ref("Buscar"), &tfb, dentro, fraco);
     }
     if let (Ok(sel), Ok(tb), Ok(cb)) = (dc.CreateSolidColorBrush(&col(acc.r, acc.g, acc.b, 0.30), None), dc.CreateSolidColorBrush(&texto, None), dc.CreateSolidColorBrush(&acc, None)) {
         let (sel, tb, cb): (ID2D1Brush, ID2D1Brush, ID2D1Brush) = (sel.cast().unwrap(), tb.cast().unwrap(), cb.cast().unwrap());

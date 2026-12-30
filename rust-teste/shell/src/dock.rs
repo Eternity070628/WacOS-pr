@@ -593,7 +593,7 @@ fn s1() -> bool {
 }
 /// opt-in (dock_fisica=1): smoothstep magnification with exact-integral spacing and bounces that land on the ground
 fn physics_on() -> bool {
-    shell::setting("dock_fisica", "0") == "1"
+    shell::setting_is("dock_fisica", "0", "1")
 }
 fn pad_top() -> f32 {
     d().tile * if tahoe() { 0.156 } else if leo() { 0.06 } else { 0.099 }
@@ -1008,7 +1008,7 @@ fn build_items() {
     if leo() {
         st.items.push(It::new(Kind::Launchpad, -1)); // Leopard: a pasta Aplicativos à direita, como as Pilhas do 10.5
     }
-    if shell::setting("dock_downloads", "1") != "0" {
+    if !shell::setting_is("dock_downloads", "1", "0") {
         st.items.push(It::new(Kind::Downloads, -1));
     }
     // as pastas do usuário (dock-pastas.txt), entre o Downloads e as minimizadas (issue #108)
@@ -1069,7 +1069,7 @@ fn build_items() {
         }
         keep
     });
-    if shell::setting("dock_mostrar_mesa", "0") == "1" {
+    if shell::setting_is("dock_mostrar_mesa", "0", "1") {
         st.items.push(It::new(Kind::Mesa, -1));
     }
     st.items.push(It::new(Kind::Trash, -1));
@@ -1533,7 +1533,7 @@ pub fn arredonda_cantos(w: u32, h: u32, px: &mut [u8]) {
     }
 }
 pub fn cela(w: u32, h: u32, px: &mut Vec<u8>) {
-    if !tahoe() || shell::setting("dock_icones_cinza", "1") != "1" {
+    if !tahoe() || !shell::setting_is("dock_icones_cinza", "1", "1") {
         return;
     }
     if is_tile_shaped(w, h, px) {
@@ -1742,7 +1742,7 @@ fn icon_bitmap(rt: &ID2D1RenderTarget, a: &mut App) -> Option<ID2D1Bitmap> {
             d().bmps.retain(|k, _| !k.ends_with(&format!(":{}", a.id))); // o bitmap do ícone pequeno sai do cache
         }
     }
-    let jail_on = tahoe() && !a.mac && !a.finder && shell::setting("dock_icones_cinza", "1") == "1";
+    let jail_on = tahoe() && !a.mac && !a.finder && shell::setting_is("dock_icones_cinza", "1", "1");
     let st = ui::icon_style();
     let key = format!("{}{}{}", ui::icon_style_key(), if jail_on { "|j:" } else { ":" }, a.id);
     if let Some(b) = d().bmps.get(&key) {
@@ -1906,7 +1906,7 @@ fn bounce_offset_with(
 fn bounce_offset(a: &App) -> f32 {
     let now = anim::now();
     let tile = d().tile;
-    let launch_anim = shell::setting("animar_abertura", "1") == "1";
+    let launch_anim = shell::setting_is("animar_abertura", "1", "1");
     let st = d();
     let curve = if comum::liquido::em_tudo() && !anim::reduce_motion() {
         BounceCurve::Liquid
@@ -2042,7 +2042,7 @@ fn want_hidden() -> bool {
     (!d().smart || d().covered) && !near_edge && d().press < 0 && d().ext_x < 0.0 && !crate::previa::sob_ponteiro()
 }
 fn bounce_animating(nw: f64) -> bool {
-    let launch_anim = shell::setting("animar_abertura", "1") == "1";
+    let launch_anim = shell::setting_is("animar_abertura", "1", "1");
     bounce_animating_at(apps::list(), nw, launch_anim, d().pulo_mac, &d().bounce_tail, &d().nudge)
 }
 fn non_bounce_animating(nw: f64) -> bool {
@@ -3243,7 +3243,7 @@ unsafe fn paint_on(rt: &ID2D1RenderTarget, k: f32, lbox: Option<LabelBox>) {
             rt.SetTransform(&dock_t);
         }
         // ponto de app aberto; o Finder, como no Mac, está sempre aberto
-        if it.kind == Kind::App && (!l[it.app as usize].wins.is_empty() || l[it.app as usize].finder) && shell::setting("indicadores", "1") == "1" {
+        if it.kind == Kind::App && (!l[it.app as usize].wins.is_empty() || l[it.app as usize].finder) && shell::setting_is("indicadores", "1", "1") {
             if leo {
                 // Leopard: a luz azul do app aberto, acesa no tampo junto da borda da frente
                 let lc = pt(it.cx, bg.bottom - tile * 0.13);
@@ -3805,7 +3805,7 @@ fn background_menu(x: f32) {
         mi(&tr("Ocultação Inteligente"), 7).checked(st.smart),
         mi(&tr("Ativar Ampliação"), 2).checked(st.magnify),
         // o mesmo ajuste "Travar os ícones do Dock" dos Ajustes
-        mi(&tr("Travar Ícones"), 10).checked(shell::setting("dock_travar_icones", "0") == "1"),
+        mi(&tr("Travar Ícones"), 10).checked(shell::setting_is("dock_travar_icones", "0", "1")),
         MItem::sep(),
         mi(&tr("Aparência Automática"), 4).checked(tema != "claro" && tema != "escuro"),
         mi(&tr("Aparência Clara"), 5).checked(tema == "claro"),
@@ -3851,7 +3851,7 @@ fn background_menu(x: f32) {
         shell::set_setting("ampliacao", if st.magnify { "1" } else { "0" });
     }
     if id == 10 {
-        let on = shell::setting("dock_travar_icones", "0") == "1";
+        let on = shell::setting_is("dock_travar_icones", "0", "1");
         shell::set_setting("dock_travar_icones", if on { "0" } else { "1" });
     }
     if id == 3 {
@@ -3914,7 +3914,7 @@ fn left_click(i: usize) {
                     let c2 = if !fg_dono.0.is_null() && fg_dono != fg { shell::class_name(fg_dono) } else { "-".into() };
                     log!("dock: clique em {} ativa (frente: {c1}, dona {c2}; {} janelas do app)", a.name, a.wins.len());
                 }
-                if front && shell::setting("dock_clique_oculta", "1") == "1" {
+                if front && shell::setting_is("dock_clique_oculta", "1", "1") {
                     apps::hide(a);
                     refresh_all();
                     return;
@@ -3950,7 +3950,7 @@ fn left_click(i: usize) {
             Kind::Mesa => mesa::win_key('D' as u16),
             Kind::Launchpad if leo() => open_apps_stack(),
             Kind::Launchpad => launchpad::toggle(),
-            Kind::Downloads if shell::setting("pilhas", "1") == "1" => pilhas::show(to_screen(it.cx, d().bg.top - 4.0)),
+            Kind::Downloads if shell::setting_is("pilhas", "1", "1") => pilhas::show(to_screen(it.cx, d().bg.top - 4.0)),
             Kind::Downloads => {
                 let files = latest_downloads(12);
                 let mut m: Vec<MItem> = files.iter().enumerate().map(|(k, f)| mi(f.rsplit('\\').next().unwrap_or(""), 5000 + k as i32)).collect();
@@ -4111,7 +4111,7 @@ impl IDropTarget_Impl for DockDrop_Impl {
         let app = if i >= 0 && !self.programs.get() && d().items[i as usize].kind == Kind::App { d().items[i as usize].app } else { -1 };
         let (abrir, novo) = mola_passo(self.mola.get(), app, unsafe { GetTickCount() });
         self.mola.set(novo);
-        if abrir && shell::setting("dock_mola", "0") == "1" {
+        if abrir && shell::setting_is("dock_mola", "0", "1") {
             let id = apps::list().get(app as usize).filter(|a| !a.wins.is_empty()).map(|a| a.id.clone());
             // fora da chamada do OLE: trazer janelas aqui dentro seguraria o arrastar do outro programa
             if let Some(id) = id {
@@ -4301,7 +4301,7 @@ unsafe fn icons_proc_v(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 let mut c = POINT::default();
                 let _ = GetCursorPos(&mut c);
                 let it = st.items[st.press as usize];
-                if ((c.x - st.press_pt.x).abs() + (c.y - st.press_pt.y).abs()) as f32 > 6.0 * k && it.kind == Kind::App && apps::list().get(it.app as usize).is_some_and(|a| !a.finder) && shell::setting("dock_travar_icones", "0") != "1" {
+                if ((c.x - st.press_pt.x).abs() + (c.y - st.press_pt.y).abs()) as f32 > 6.0 * k && it.kind == Kind::App && apps::list().get(it.app as usize).is_some_and(|a| !a.finder) && !shell::setting_is("dock_travar_icones", "0", "1") {
                     st.dragging = true;
                     st.drag_bm = None;
                     ui::frame_clock(st.icons, WM_DOCKFRAME, true);
@@ -4484,7 +4484,7 @@ unsafe fn icons_proc_v(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             match it.kind {
                 Kind::App => {
                     // opção do Dock (desligada por padrão): o botão do meio fecha o app
-                    if shell::setting("dock_meio_fecha", "0") == "1" {
+                    if shell::setting_is("dock_meio_fecha", "0", "1") {
                         let Some(id) = apps::list().get(it.app as usize).map(|a| a.id.clone()) else { return LRESULT(0) };
                         if let Some(ap) = apps::find_by_id(&id) {
                             if !ap.wins.is_empty() {
@@ -4781,15 +4781,15 @@ fn read_settings() {
     };
     st.tile = num("tamanho", 48.0);
     st.large = num("ampliacao_tamanho", 128.0);
-    st.magnify = shell::setting("ampliacao", "0") == "1";
-    st.curva_mac = shell::setting("dock_curva_mac", "0") == "1";
-    st.pulo_mac = shell::setting("dock_pulo_mac", "0") == "1";
+    st.magnify = shell::setting_is("ampliacao", "0", "1");
+    st.curva_mac = shell::setting_is("dock_curva_mac", "0", "1");
+    st.pulo_mac = shell::setting_is("dock_pulo_mac", "0", "1");
     let oc = shell::setting("ocultar", "0");
     st.autohide = oc == "1" || oc == "inteligente";
     // System 1: o Mac de 1984 não tinha Dock (os discos ficam na mesa e o Finder abre por eles); system1_dock=1 devolve
-    st.desligado = oc == "desligado" || (liquid::system1_ajuste() && shell::setting("system1_dock", "0") != "1");
+    st.desligado = oc == "desligado" || (liquid::system1_ajuste() && !shell::setting_is("system1_dock", "0", "1"));
     st.smart = oc == "inteligente";
-    st.barra_oculto = shell::setting("dock_barra_oculto", "1") == "1";
+    st.barra_oculto = shell::setting_is("dock_barra_oculto", "1", "1");
     st.tile = st.tile.clamp(16.0, 128.0);
     st.tile_want = st.tile;
     st.large = st.large.clamp(st.tile, 256.0);
@@ -4813,14 +4813,14 @@ fn read_settings() {
         "destaque" => 3,
         _ => 0,
     };
-    st.mostra_sep = shell::setting("dock_separador", "1") != "0";
-    st.separa_abertos = shell::setting("dock_separar_abertos", "1") != "0";
-    st.mostra_launchpad = shell::setting("dock_launchpad", "1") != "0";
-    st.mostra_finder = shell::setting("dock_finder", "1") != "0";
+    st.mostra_sep = !shell::setting_is("dock_separador", "1", "0");
+    st.separa_abertos = !shell::setting_is("dock_separar_abertos", "1", "0");
+    st.mostra_launchpad = !shell::setting_is("dock_launchpad", "1", "0");
+    st.mostra_finder = !shell::setting_is("dock_finder", "1", "0");
     st.indicador = (shell::setting("dock_indicador", "ponto") == "traco") as i32;
     st.indicador_grande = shell::setting("dock_indicador_tamanho", "normal") == "grande";
-    st.min_no_icone = shell::setting("dock_minimizar_no_icone", "0") == "1";
-    st.rotulos = shell::setting("dock_rotulos", "1") != "0";
+    st.min_no_icone = shell::setting_is("dock_minimizar_no_icone", "0", "1");
+    st.rotulos = !shell::setting_is("dock_rotulos", "1", "0");
     st.pos = match shell::setting("dock_posicao", "baixo").as_str() {
         "esquerda" => 1,
         "direita" => 2,
@@ -4844,7 +4844,7 @@ fn badges_changed_v() {
     let mut any_bounce = false;
     let mut any_change = false;
     let now = anim::now();
-    let bounce_on = shell::setting("pulo_notificacao", "1") == "1";
+    let bounce_on = shell::setting_is("pulo_notificacao", "1", "1");
     for a in apps::list().iter() {
         let n = badge_count(a);
         match d().last_badge.get(&a.id).copied() {

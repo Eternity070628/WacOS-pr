@@ -92,11 +92,7 @@ pub fn dark() -> bool {
     if crate::liquid::system1() {
         return false; // System 1: 1 bit, preto no branco (o Mac de 1984 não tinha modo escuro)
     }
-    match shell::setting("tema", "auto").as_str() {
-        "claro" => false,
-        "escuro" => true,
-        _ => comum::tema::windows_escuro(),
-    }
+    shell::tema_escuro().unwrap_or_else(comum::tema::windows_escuro)
 }
 pub fn scale(h: HWND) -> f32 {
     if h.0.is_null() {
@@ -682,7 +678,7 @@ pub mod diag {
         if v >= 0 {
             return v == 1;
         }
-        let on = shell::setting("diag_memoria", "0") == "1";
+        let on = shell::setting_is("diag_memoria", "0", "1");
         LIGADO.store(on as i32, Ordering::Relaxed);
         on
     }
@@ -1508,7 +1504,7 @@ fn icon_style_calc() -> String {
     }
     let st = shell::setting("estilo_icones", "padrao");
     // macOS 27: Escuro com "Auto" só vale no modo escuro
-    if st == "escuro" && shell::setting("estilo_escuro_auto", "0") == "1" && !dark() {
+    if st == "escuro" && shell::setting_is("estilo_escuro_auto", "0", "1") && !dark() {
         return "padrao".into();
     }
     st
@@ -2629,7 +2625,7 @@ pub fn file_image_info(path: &str, px: i32) -> Option<(Img, String)> {
     }
     let ext = doc_ext(path);
     let mut assoc = comum::abrircom::consultar(&format!(".{ext}"));
-    if assoc.icone.is_none() && crate::shell::setting("midia_padrao", "1") != "0" {
+    if assoc.icone.is_none() && !crate::shell::setting_is("midia_padrao", "1", "0") {
         if let Some(exe) = comum::nomes::app_mac_para(path) {
             assoc.nome = crate::apps::our_name(&exe);
             assoc.icone = Some(exe);

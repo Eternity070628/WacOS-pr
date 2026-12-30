@@ -492,7 +492,7 @@ fn linha_app(p: &Produto, r: RectF, sep: bool) {
     hit(K::Produto, &p.id, rf(r.left, r.top, br_.left - 4.0, r.bottom));
     botao_app(p, br_, false);
     if p.iap && !instalado(p) {
-        text(&tr("Compras no app"), tf("mini_c"), rf(br_.left - 20.0, br_.bottom + 1.0, br_.right + 20.0, br_.bottom + 13.0), c.cinza);
+        text(tr_ref("Compras no app"), tf("mini_c"), rf(br_.left - 20.0, br_.bottom + 1.0, br_.right + 20.0, br_.bottom + 13.0), c.cinza);
     }
 }
 
@@ -556,7 +556,7 @@ fn cabecalho(t: &str, x: f32, y: f32, larg: f32, ver_tudo: Option<(&str, &str)>)
     if let Some((k, titulo)) = ver_tudo {
         let r = rf(x + larg - 90.0, y + 4.0, x + larg, y + 26.0);
         let f = tf("link_r");
-        text(&tr("Ver Tudo"), f, r, if quente(K::VerTudo, k) { rgb((c.azul.r * 200.0) as i32, (c.azul.g * 200.0) as i32, (c.azul.b * 200.0) as i32, 1.0) } else { c.azul });
+        text(tr_ref("Ver Tudo"), f, r, if quente(K::VerTudo, k) { rgb((c.azul.r * 200.0) as i32, (c.azul.g * 200.0) as i32, (c.azul.b * 200.0) as i32, 1.0) } else { c.azul });
         hit(K::VerTudo, &format!("{k}\u{1}{titulo}"), r);
     }
     y + 38.0
@@ -607,7 +607,7 @@ fn tela_prateleiras(titulo: &str, prats: &[Prat], x: f32, mut y: f32, larg: f32,
         y = cabecalho(&tr(pr.titulo), x, y, larg, Some((&k, &tr(pr.titulo))));
         y = match itens {
             Some(it) if it.is_empty() => {
-                text(&tr("Nada por aqui."), tf("sub"), rf(x, y, x + larg, y + 30.0), cores().cinza);
+                text(tr_ref("Nada por aqui."), tf("sub"), rf(x, y, x + larg, y + 30.0), cores().cinza);
                 y + 30.0
             }
             Some(it) => grade(&it, x, y, larg, 3),
@@ -621,7 +621,7 @@ fn tela_lista(titulo: &str, k: &str, x: f32, mut y: f32, larg: f32) -> f32 {
     y = titulo_tela(titulo, x, y, larg);
     match a().listas.get(k).cloned() {
         Some(it) if it.is_empty() => {
-            text(&tr("Nenhum resultado."), tf("sub"), rf(x, y, x + larg, y + 30.0), cores().cinza);
+            text(tr_ref("Nenhum resultado."), tf("sub"), rf(x, y, x + larg, y + 30.0), cores().cinza);
             y + 30.0
         }
         Some(it) => grade(&it, x, y, larg, 100),
@@ -661,12 +661,12 @@ fn tela_atualizacoes(x: f32, mut y: f32, larg: f32) -> f32 {
     text("\u{E72C}", tf("icon"), rec, if quente(K::Recarregar, "") { c.texto } else { c.cinza });
     hit(K::Recarregar, "", rec);
     if !a().estado_ok {
-        text(&tr("Procurando atualizações…"), tf("sub_c"), rf(x, y, x + larg, y + 60.0), c.cinza);
+        text(tr_ref("Procurando atualizações…"), tf("sub_c"), rf(x, y, x + larg, y + 60.0), c.cinza);
         return y + 60.0;
     }
     let ats = a().atualizacoes.clone();
     if ats.is_empty() {
-        text(&tr("Todos os apps estão atualizados."), tf("sub_c"), rf(x, y + 30.0, x + larg, y + 90.0), c.cinza);
+        text(tr_ref("Todos os apps estão atualizados."), tf("sub_c"), rf(x, y + 30.0, x + larg, y + 90.0), c.cinza);
         return y + 100.0;
     }
     let algum_livre = ats.iter().any(|u| !a().ops.contains_key(&u.id.to_uppercase()));
@@ -678,7 +678,7 @@ fn tela_atualizacoes(x: f32, mut y: f32, larg: f32) -> f32 {
         } else {
             glass_button(bt, dark(), quente(K::AtualizarTudo, ""));
         }
-        text(&tr("Atualizar Tudo"), tf("btn"), bt, c.azul);
+        text(tr_ref("Atualizar Tudo"), tf("btn"), bt, c.azul);
         hit(K::AtualizarTudo, "", bt);
     }
     y += 40.0;
@@ -807,7 +807,7 @@ fn tela_conta(x: f32, mut y: f32, larg: f32) -> f32 {
     let nome = usuario();
     avatar(pt(x + 32.0, y + 32.0), 32.0);
     text(&nome, tf("ptitulo"), rf(x + 84.0, y + 2.0, x + larg, y + 34.0), c.texto);
-    text(&tr("Sem conta: os apps grátis são instalados pelo winget. Os pagos abrem na Microsoft Store."), tf("sub"), rf(x + 84.0, y + 36.0, x + larg, y + 56.0), c.cinza);
+    text(tr_ref("Sem conta: os apps grátis são instalados pelo winget. Os pagos abrem na Microsoft Store."), tf("sub"), rf(x + 84.0, y + 36.0, x + larg, y + 56.0), c.cinza);
     y += 84.0;
     let b = rf(x, y, x + 220.0, y + 28.0);
     if visual() == Visual::Sequoia {
@@ -815,7 +815,7 @@ fn tela_conta(x: f32, mut y: f32, larg: f32) -> f32 {
     } else {
         glass_button(b, dark(), quente(K::Store, ""));
     }
-    text(&tr("Abrir a Microsoft Store"), tf("btn"), b, c.azul);
+    text(tr_ref("Abrir a Microsoft Store"), tf("btn"), b, c.azul);
     hit(K::Store, "", b);
     y += 52.0;
     y = cabecalho(&tr("Apps da Microsoft Store neste PC"), x, y, larg, None);
@@ -877,7 +877,7 @@ fn tela_produto(id: &str, x: f32, mut y: f32, larg: f32) -> f32 {
     let b = rf(tx, y + 92.0, tx + 96.0, y + 120.0);
     botao_app(&p, b, true);
     if p.iap {
-        text(&tr("Compras no app"), tf("mini"), rf(b.right + 12.0, b.top, b.right + 200.0, b.bottom), c.cinza);
+        text(tr_ref("Compras no app"), tf("mini"), rf(b.right + 12.0, b.top, b.right + 200.0, b.bottom), c.cinza);
     }
     let mr = rf(x + larg - 30.0, b.top, x + larg, b.bottom);
     if visual() != Visual::Sequoia {
@@ -978,7 +978,7 @@ fn tela_produto(id: &str, x: f32, mut y: f32, larg: f32) -> f32 {
         if alto > max + 1.0 {
             let r = rf(x + larg - 60.0, y - 20.0, x + larg, y);
             fill(rf(r.left - 30.0, r.top, r.right, r.bottom), c.fundo, 0.0);
-            text(&tr("mais"), tf("link_r"), r, c.azul);
+            text(tr_ref("mais"), tf("link_r"), r, c.azul);
             hit(K::Mais, "", r);
         }
         y += 24.0;
@@ -989,7 +989,7 @@ fn tela_produto(id: &str, x: f32, mut y: f32, larg: f32) -> f32 {
     if p.nota > 0.0 {
         y = cabecalho(&tr("Avaliações e Notas"), x, y, larg, None);
         text(&nota_txt(p.nota), tf("nota"), rf(x, y, x + 110.0, y + 60.0), c.texto);
-        text(&tr("de 5"), tf("sub"), rf(x + 4.0, y + 58.0, x + 110.0, y + 76.0), c.cinza);
+        text(tr_ref("de 5"), tf("sub"), rf(x + 4.0, y + 58.0, x + 110.0, y + 76.0), c.cinza);
         estrelas(x + 130.0, y + 22.0, 16.0, p.nota, c.texto);
         text(&cf!(tr("%s avaliações"), p.n_notas.as_str()), tf("sub"), rf(x + 130.0, y + 38.0, x + larg, y + 58.0), c.cinza);
         y += 96.0;

@@ -371,7 +371,7 @@ pub fn app_do_sistema(name: &str, parsing: &str) -> bool {
 }
 /// tirado do painel pelo usuário ou do sistema (launchpad_sem_sistema)
 pub fn escondido(name: &str, parsing: &str) -> bool {
-    hidden(name) || (shell::setting("launchpad_sem_sistema", "1") == "1" && app_do_sistema(name, parsing))
+    hidden(name) || (shell::setting_is("launchpad_sem_sistema", "1", "1") && app_do_sistema(name, parsing))
 }
 pub fn ocultar(name: &str) {
     if hidden(name) {
@@ -453,7 +453,7 @@ fn loader() {
         ];
         for (exe, nome) in NOSSOS {
             let caminho = dir.join(format!("{exe}.exe"));
-            if !caminho.exists() || (exe == "WacOSArchiveUtility" && crate::shell::setting("arquivador_padrao", "0") != "1") {
+            if !caminho.exists() || (exe == "WacOSArchiveUtility" && !crate::shell::setting_is("arquivador_padrao", "0", "1")) {
                 continue; // o Utilitário de Arquivamento é opcional (Ajustes > Geral > Apps Padrão)
             }
             let low = format!("{exe}.exe").to_lowercase();
@@ -495,7 +495,7 @@ fn loader() {
     }
     // abrir a Calculadora do Windows já abre a nossa (shell::open_calculator): as duas na grade eram a mesma, repetida.
     // Com calculadora_padrao=0 (Apps Padrão) o usuário escolheu a do Windows: as duas ficam
-    if crate::shell::setting("calculadora_padrao", "1") != "0" && found.iter().any(|a| a.parsing.to_lowercase().ends_with("wacoscalculator.exe")) {
+    if !crate::shell::setting_is("calculadora_padrao", "1", "0") && found.iter().any(|a| a.parsing.to_lowercase().ends_with("wacoscalculator.exe")) {
         found.retain(|a| !a.parsing.to_lowercase().contains("microsoft.windowscalculator"));
     }
     found.sort_by_key(|a| (a.name.to_lowercase(), !(a.proprio || nossos.contains(&a.parsing))));
@@ -733,7 +733,7 @@ struct Dados {
 }
 static DADOS: Global<Dados> = Global::new(Dados { lido: false, pastas: Vec::new(), fixados: Vec::new(), ordem: Vec::new(), membros: Vec::new() });
 fn pastas_on() -> bool {
-    shell::setting("launchpad_pastas", "0") == "1"
+    shell::setting_is("launchpad_pastas", "0", "1")
 }
 /// Ajustes > Mesa e Dock > Estilo do Launchpad (pedido do Discord, 07/12/2026), `launchpad_estilo`:
 ///  - "auto" (padrão): segue o tema, como sempre: a grade em tela cheia no Sequoia e no Leopard, o painel Apps do
@@ -747,7 +747,7 @@ pub fn estilo() -> &'static str {
         "classico" => "classico",
         "painel" => "painel",
         "auto" => "auto",
-        _ if shell::setting("launchpad_tela_cheia", "0") == "1" => "classico",
+        _ if shell::setting_is("launchpad_tela_cheia", "0", "1") => "classico",
         _ => "auto",
     }
 }
@@ -2003,7 +2003,7 @@ unsafe fn paint_on(dc: &ID2D1DeviceContext, g: &Geo) {
         if comum::simbolo::texto_icone(&dc.cast().unwrap(), t, tf, r, &br.cast().unwrap()) {
             return;
         }
-        dc.DrawText(&w(t), tf, &r, &br, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
+        comum::texto::desenhar(dc, crate::ui::dw(), t, tf, r, &br, D2D1_DRAW_TEXT_OPTIONS_NONE);
     };
     // os nomes da grade: o mesmo desenho do DrawText, com o layout guardado (rotulos)
     let rotulo = |t: &str, tf: &IDWriteTextFormat, r: RectF, c: Cor| {
@@ -2102,7 +2102,7 @@ unsafe fn paint_on(dc: &ID2D1DeviceContext, g: &Geo) {
         dc.PopAxisAlignedClip();
     }
     if !ready {
-        txt(&tr("Carregando apps…"), &tf_label, rf(0.0, g.h / 2.0 - 20.0, g.w, g.h / 2.0 + 20.0), col(1.0, 1.0, 1.0, 0.90));
+        txt(tr_ref("Carregando apps…"), &tf_label, rf(0.0, g.h / 2.0 - 20.0, g.w, g.h / 2.0 + 20.0), col(1.0, 1.0, 1.0, 0.90));
     } else {
         let px = page_now();
         let p0 = px.floor().max(0.0) as usize;
@@ -2289,7 +2289,7 @@ unsafe fn paint_on(dc: &ID2D1DeviceContext, g: &Geo) {
             }
         }
         if st.view.is_empty() {
-            txt(&tr("Nenhum resultado"), &tf_label, rf(0.0, g.h / 2.0 - 20.0, g.w, g.h / 2.0 + 20.0), col(1.0, 1.0, 1.0, 0.90));
+            txt(tr_ref("Nenhum resultado"), &tf_label, rf(0.0, g.h / 2.0 - 20.0, g.w, g.h / 2.0 + 20.0), col(1.0, 1.0, 1.0, 0.90));
         }
         let n = pages();
         if n > 1 {
@@ -2722,7 +2722,7 @@ fn right_click(h: HWND, l: LPARAM) {
         return;
     }
     if hit < 0 {
-        let sem = shell::setting("launchpad_sem_sistema", "1") == "1";
+        let sem = shell::setting_is("launchpad_sem_sistema", "1", "1");
         let mut items = vec![MItem::new(tr("Ocultar Apps do Sistema"), 1).checked(sem)];
         let hid = split_bar(&shell::setting("launchpad_ocultos", ""));
         if !hid.is_empty() {

@@ -815,7 +815,7 @@ fn content_h() -> f32 {
 // ================= desenho
 unsafe fn text(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, t: &str, r: RectF, tf: &IDWriteTextFormat, c: Cor) {
     br.SetColor(&c);
-    dc.DrawText(&w(t), tf, &r, br, D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+    comum::texto::desenhar(dc, crate::ui::dw(), t, tf, r, br, D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }
 
 fn layer(dc: &ID2D1DeviceContext, op: f32) {
@@ -1139,7 +1139,7 @@ unsafe fn paint_sequoia(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, rt: 
                 br.SetColor(&p.hover);
                 dc.FillRoundedRectangle(&rr(orow, 6.0, 6.0), br);
             }
-            text(dc, br, &tr("Outro…"), rf(SQ_M, ly, mw - SQ_M, ly + SQ_OUTRO), &tf[2], p.text);
+            text(dc, br, tr_ref("Outro…"), rf(SQ_M, ly, mw - SQ_M, ly + SQ_OUTRO), &tf[2], p.text);
             st.hits.push((HitId::Outro, orow));
         }
     }
@@ -1160,7 +1160,7 @@ unsafe fn paint_sequoia(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, rt: 
         br.SetColor(&p.hover);
         dc.FillRoundedRectangle(&rr(set_r, 6.0, 6.0), br);
     }
-    text(dc, br, &tr("Ajustes de Wi‑Fi…"), rf(SQ_M, set_r.top, mw - SQ_M, set_r.bottom), &tf[2], p.text);
+    text(dc, br, tr_ref("Ajustes de Wi‑Fi…"), rf(SQ_M, set_r.top, mw - SQ_M, set_r.bottom), &tf[2], p.text);
     st.hits.push((HitId::Settings, set_r));
 }
 
@@ -1242,7 +1242,7 @@ unsafe fn paint_on(dc: &ID2D1DeviceContext, fade: f32) {
         br.SetColor(&if st.hover == Some(HitId::PwCancel) { p.hover } else { p.circle });
         dc.FillRoundedRectangle(&rr(canc_r, 6.0, 6.0), &br);
         let tf_c = ui::format(12.5, DWRITE_FONT_WEIGHT_MEDIUM, false, DWRITE_TEXT_ALIGNMENT_CENTER);
-        text(dc, &br, &tr("Cancelar"), canc_r, &tf_c, p.text);
+        text(dc, &br, tr_ref("Cancelar"), canc_r, &tf_c, p.text);
 
         let can_join = !st.pw_field.is_empty() && st.connecting_ssid.is_none();
         br.SetColor(&if can_join { azul() } else { Cor { a: 0.45, ..azul() } });
@@ -1264,7 +1264,7 @@ unsafe fn paint_on(dc: &ID2D1DeviceContext, fade: f32) {
         if let Some(err) = &st.err_msg {
             text(dc, &br, err, row, &tf[2], RED);
         } else {
-            text(dc, &br, &tr("Abrir página de login da rede"), row, &tf[2], azul());
+            text(dc, &br, tr_ref("Abrir página de login da rede"), row, &tf[2], azul());
             st.hits.push((HitId::Portal, row));
         }
     }
@@ -1302,7 +1302,7 @@ unsafe fn paint_on(dc: &ID2D1DeviceContext, fade: f32) {
         br.SetColor(&azul());
         dc.FillEllipse(&ell(pt(PAD + 11.0, cy), 11.0, 11.0), &br);
         central::sym(dc, &br, "cable.connector", 0xE839, rf(PAD + 4.5, cy - 6.5, PAD + 17.5, cy + 6.5), col(1.0, 1.0, 1.0, 1.0));
-        text(dc, &br, &tr("Ethernet — Conectado"), rf(PAD + 28.0, er.top, mw - PAD, er.bottom), &tf[2], p.text);
+        text(dc, &br, tr_ref("Ethernet — Conectado"), rf(PAD + 28.0, er.top, mw - PAD, er.bottom), &tf[2], p.text);
         y += ROW_H + 4.0;
         sep(y);
     }
@@ -1352,9 +1352,9 @@ unsafe fn paint_on(dc: &ID2D1DeviceContext, fade: f32) {
     };
 
     if !st.scan.has_adapter {
-        text(dc, &br, &tr("Nenhum adaptador Wi‑Fi encontrado"), rf(PAD, ly, mw - PAD, ly + ROW_H), &tf[2], p.text2);
+        text(dc, &br, tr_ref("Nenhum adaptador Wi‑Fi encontrado"), rf(PAD, ly, mw - PAD, ly + ROW_H), &tf[2], p.text2);
     } else if !st.scan.radio_on {
-        text(dc, &br, &tr("O Wi‑Fi está desligado"), rf(PAD, ly, mw - PAD, ly + ROW_H), &tf[2], p.text2);
+        text(dc, &br, tr_ref("O Wi‑Fi está desligado"), rf(PAD, ly, mw - PAD, ly + ROW_H), &tf[2], p.text2);
     } else if st.scan.access_denied {
         if st.scan.iface_connected {
             let lbl = if st.scan.current_ssid.is_empty() { format!("Wi-Fi: {}", tr("Conectado")) } else { st.scan.current_ssid.clone() };
@@ -1381,13 +1381,13 @@ unsafe fn paint_on(dc: &ID2D1DeviceContext, fade: f32) {
         br.SetColor(&p.circle);
         dc.FillEllipse(&ell(cc2, 11.5, 11.5), &br);
         central::sym(dc, &br, "location.fill", 0xE707, rf(cc2.x - 6.0, cy2 - 6.0, cc2.x + 6.0, cy2 + 6.0), p.circle_glyph);
-        text(dc, &br, &tr("Ativar Localização…"), rf(PAD + 28.0, ly, mw - PAD, ly + ROW_H), &tf[2], p.text);
+        text(dc, &br, tr_ref("Ativar Localização…"), rf(PAD + 28.0, ly, mw - PAD, ly + ROW_H), &tf[2], p.text);
         st.hits.push((HitId::LocationSet, row2));
     } else {
         let (conn, known, other) = list_parts(&st.scan);
         if let Some(ci) = conn {
             let n = &st.scan.nets[ci];
-            text(dc, &br, &tr("Rede Conhecida"), rf(PAD, ly, mw - PAD, ly + HEAD_H), &tf[1], p.text2);
+            text(dc, &br, tr_ref("Rede Conhecida"), rf(PAD, ly, mw - PAD, ly + HEAD_H), &tf[1], p.text2);
             ly += HEAD_H;
             let rlbl = if st.hover == Some(HitId::Disconnect) {
                 Some(tr("Desconectar"))
@@ -1400,7 +1400,7 @@ unsafe fn paint_on(dc: &ID2D1DeviceContext, fade: f32) {
             ly += ROW_H + 4.0;
         }
         if !known.is_empty() {
-            text(dc, &br, &tr("Redes Conhecidas"), rf(PAD, ly, mw - PAD, ly + HEAD_H), &tf[1], p.text2);
+            text(dc, &br, tr_ref("Redes Conhecidas"), rf(PAD, ly, mw - PAD, ly + HEAD_H), &tf[1], p.text2);
             ly += HEAD_H;
             for idx in known {
                 let n = &st.scan.nets[idx];
@@ -1410,7 +1410,7 @@ unsafe fn paint_on(dc: &ID2D1DeviceContext, fade: f32) {
             }
             ly += 4.0;
         }
-        text(dc, &br, &tr("Outras Redes"), rf(PAD, ly, mw - PAD, ly + HEAD_H), &tf[1], p.text2);
+        text(dc, &br, tr_ref("Outras Redes"), rf(PAD, ly, mw - PAD, ly + HEAD_H), &tf[1], p.text2);
         ly += HEAD_H;
         if other.is_empty() {
             let msg = if st.scanning { tr("Procurando…") } else { tr("Nenhuma rede encontrada") };
@@ -1443,7 +1443,7 @@ unsafe fn paint_on(dc: &ID2D1DeviceContext, fade: f32) {
         br.SetColor(&p.hover);
         dc.FillRoundedRectangle(&rr(set_r, 6.0, 6.0), &br);
     }
-    text(dc, &br, &tr("Ajustes de Wi‑Fi…"), rf(PAD, set_r.top, mw - PAD, set_r.bottom), &tf[2], p.text);
+    text(dc, &br, tr_ref("Ajustes de Wi‑Fi…"), rf(PAD, set_r.top, mw - PAD, set_r.bottom), &tf[2], p.text);
     st.hits.push((HitId::Settings, set_r));
 
     dc.PopLayer();

@@ -809,7 +809,7 @@ unsafe fn desenha_cor(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, wd: f3
         }
         1 => {
             // Controles RGB: três trilhos com o valor ao lado e o hexadecimal embaixo
-            txt(dc, br, &tr("Controles RGB"), &fmt(11.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING), rf(22.0, 66.0, wd - 22.0, 82.0), fraco_cor());
+            txt(dc, br, tr_ref("Controles RGB"), &fmt(11.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING), rf(22.0, 66.0, wd - 22.0, 82.0), fraco_cor());
             let v = [cr, cg, cb];
             let nomes = [tr("Vermelho"), tr("Verde"), tr("Azul")];
             for k in 0..3 {
@@ -827,7 +827,7 @@ unsafe fn desenha_cor(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, wd: f3
                 txt(dc, br, &v[k].to_string(), &fmt(12.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER), caixa_r, texto_cor());
             }
             let hy = 238.0;
-            txt(dc, br, &tr("Cor Hexadecimal #"), &fmt(11.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING), rf(22.0, hy, 150.0, hy + 22.0), texto_cor());
+            txt(dc, br, tr_ref("Cor Hexadecimal #"), &fmt(11.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING), rf(22.0, hy, 150.0, hy + 22.0), texto_cor());
             let hr = rf(wd - 110.0, hy, wd - 22.0, hy + 22.0);
             caixa(dc, br, hr);
             txt(dc, br, &format!("{cr:02X}{cg:02X}{cb:02X}"), &fmt(12.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER), hr, texto_cor());
@@ -930,7 +930,7 @@ unsafe fn desenha_fonte(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, wd: 
         let _ = fp.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         let _ = comum::cjk::quebrar(&fp, DWRITE_WORD_WRAPPING_NO_WRAP);
         if !st.familia.is_empty() {
-            txt(dc, br, &tr("A rápida raposa marrom pula"), &fp, prev, texto);
+            txt(dc, br, tr_ref("A rápida raposa marrom pula"), &fp, prev, texto);
         }
     }
     // Coleção | Família | Tipo | Tamanho

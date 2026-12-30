@@ -1484,7 +1484,7 @@ pub unsafe fn draw_toolbar(rt: &ID2D1RenderTarget, pal: &Palette, b: &ID2D1Solid
     }
     let sf = s().f.search.clone();
     if s().search.is_empty() {
-        text(rt, &tr("Buscar"), &sf, trr, &bb);
+        text(rt, tr_ref("Buscar"), &sf, trr, &bb);
     }
     if let (Ok(sel), Ok(txt)) = (rt.CreateSolidColorBrush(&col(pal.accent.r, pal.accent.g, pal.accent.b, 0.3), None), rt.CreateSolidColorBrush(&pal.text, None)) {
         let (sel, txt): (ID2D1Brush, ID2D1Brush) = (sel.cast().unwrap(), txt.cast().unwrap());

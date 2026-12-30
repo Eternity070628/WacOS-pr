@@ -1179,7 +1179,7 @@ fn paint() {
         1 => {
             let mut y = tb + 8.0;
             if a().alarms.is_empty() {
-                text(&tr("Nenhum Alarme"), tf(ROW), rf(0.0, tb, sz.width, sz.height * 0.6), gray);
+                text(tr_ref("Nenhum Alarme"), tf(ROW), rf(0.0, tb, sz.width, sz.height * 0.6), gray);
             }
             for (k, al) in a().alarms.clone().iter().enumerate() {
                 let k = k as i32;

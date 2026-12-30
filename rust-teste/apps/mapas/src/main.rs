@@ -489,7 +489,7 @@ fn paint() {
     } else if !a().erro.is_empty() {
         text(&a().erro.clone(), &tf, inflate(corpo, -60.0), cinza);
     } else if !a().carregou {
-        text(&tr("Carregando…"), &tf, corpo, cinza);
+        text(tr_ref("Carregando…"), &tf, corpo, cinza);
     }
     end_paint();
 }

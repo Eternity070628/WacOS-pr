@@ -439,7 +439,7 @@ fn paint_golden() {
             hit(1, t.sel, r);
         }
         let mut y = 53.5 + 3.0 * 66.0 + 12.0;
-        text(&tr("Minhas Listas"), tf("headg"), rf(25.0, y, sb - 10.0, y + 22.0), gray);
+        text(tr_ref("Minhas Listas"), tf("headg"), rf(25.0, y, sb - 10.0, y + 22.0), gray);
         y += 26.0;
         for l in a().lists.clone() {
             let r = rf(13.0, y, sb - 6.0, y + 36.0);
@@ -600,7 +600,7 @@ fn paint() {
         hit(1, t.sel, r);
     }
     let mut y = 14.0 + 3.0 * (th + 10.0) + 6.0;
-    text(&tr("Minhas Listas"), tf("head"), rf(16.0, y, sb - 10.0, y + 22.0), gray);
+    text(tr_ref("Minhas Listas"), tf("head"), rf(16.0, y, sb - 10.0, y + 22.0), gray);
     y += 26.0;
     for l in a().lists.clone() {
         let r = rf(8.0, y, sb - 8.0, y + 34.0);

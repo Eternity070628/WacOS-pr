@@ -246,7 +246,7 @@ fn linha_app(path: String, seg: u64, maxapp: u64, todos: Rc<HashMap<String, Stri
 
 fn linha_ocioso(seg: u64) -> Row {
     custom(30.0, move |c, rr| {
-        text(c, &tr("Inatividade"), rf(rr.left + 34.0, rr.top, rr.left + 214.0, rr.bottom), &c.body, c.text2);
+        text(c, tr_ref("Inatividade"), rf(rr.left + 34.0, rr.top, rr.left + 214.0, rr.bottom), &c.body, c.text2);
         text(c, &tt::dur(seg), rf(rr.right - 100.0, rr.top, rr.right - 10.0, rr.bottom), &c.note, c.text2);
     })
 }

@@ -9,7 +9,7 @@ unsafe fn aj_ouvir(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, ca: RectF
     use comum::whisper as wh;
     use std::sync::atomic::Ordering;
     let f = fonts();
-    text(dc, br, &tr("Entender a fala"), &f.small, rf(ca.left + 2.0, y, ca.right, y + 14.0), GRAY);
+    text(dc, br, comum::tr_ref("Entender a fala"), &f.small, rf(ca.left + 2.0, y, ca.right, y + 14.0), GRAY);
     y += 20.0;
     // quem transcreve
     let (fh, fg) = (28.0, 8.0);
@@ -32,7 +32,7 @@ unsafe fn aj_ouvir(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, ca: RectF
     let nm = tr("Conversa contínua");
     let w = largura_texto(&nm, &f.sub) + 42.0;
     ficha(dc, br, rf(ca.left, y, ca.left + w, y + fh), "arrow.counterclockwise", &nm, cont, HitId::AjOuvir, 100, hexcor(0x34c759, 1.0));
-    text(dc, br, &tr("Depois de responder, volta a ouvir. Para com um silêncio ou \"pode parar\"."), &f.small, rf(ca.left + w + 10.0, y, ca.right, y + fh), GRAY);
+    text(dc, br, comum::tr_ref("Depois de responder, volta a ouvir. Para com um silêncio ou \"pode parar\"."), &f.small, rf(ca.left + w + 10.0, y, ca.right, y + fh), GRAY);
     y += fh + 8.0;
     // interromper falando por cima (ligado) e o modo agente (desligado, com aviso)
     for (arg, chave_, pad, nome, simb, nota, cor) in [
@@ -55,7 +55,7 @@ unsafe fn aj_ouvir(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, ca: RectF
     let r = rf(ca.left, y, ca.right, y + 92.0);
     cartao(dc, br, r, 14.0, false);
     quadradinho(dc, br, rf(r.left + 12.0, r.top + 12.0, r.left + 34.0, r.top + 34.0), (0x34c759, 0x1fae5c), "waveform");
-    text(dc, br, &tr("Whisper no PC"), &f.title, rf(r.left + 44.0, r.top + 10.0, r.right - 140.0, r.top + 28.0), WHITE);
+    text(dc, br, comum::tr_ref("Whisper no PC"), &f.title, rf(r.left + 44.0, r.top + 10.0, r.right - 140.0, r.top + 28.0), WHITE);
     let fase = wh::FASE.load(Ordering::SeqCst);
     let baixando = matches!(fase, 1 | 2);
     let pronto = wh::pronto(&mid);
@@ -113,7 +113,7 @@ unsafe fn aj_ouvir(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, ca: RectF
     let r = rf(ca.left, y, ca.right, y + 48.0);
     cartao(dc, br, r, 14.0, false);
     quadradinho(dc, br, rf(r.left + 12.0, r.top + 13.0, r.left + 34.0, r.top + 35.0), (0xff8a3d, 0xf55036), "globe");
-    text(dc, br, &tr("Chave do Groq"), &f.title, rf(r.left + 44.0, r.top + 6.0, r.right - 140.0, r.top + 24.0), WHITE);
+    text(dc, br, comum::tr_ref("Chave do Groq"), &f.title, rf(r.left + 44.0, r.top + 6.0, r.right - 140.0, r.top + 24.0), WHITE);
     let k = comum::siri::le_chave(crate::voz::CHAVE_GROQ);
     let sub = if k.is_empty() { tr("Grátis em console.groq.com (API Keys); copie e aperte Colar") } else { comum::siri::chave_mascarada(&k) };
     drop(k);

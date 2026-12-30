@@ -464,7 +464,7 @@ pub unsafe fn draw_view_options(rt: &ID2D1RenderTarget, pal: &Palette, b: &ID2D1
     };
     // título + fechar
     b.SetColor(&pal.text);
-    text(rt, &tr("Opções de Visualização"), &s().f.ql_title.clone(), rf(r.left, y, r.right, y + row_h), &bb);
+    text(rt, tr_ref("Opções de Visualização"), &s().f.ql_title.clone(), rf(r.left, y, r.right, y + row_h), &bb);
     let close = rf(r.left + 10.0, y + 6.0, r.left + 28.0, y + 24.0);
     let (ccx, ccy) = ((close.left + close.right) / 2.0, (close.top + close.bottom) / 2.0);
     b.SetColor(&pal.text2);
@@ -524,7 +524,7 @@ pub unsafe fn draw_view_options(rt: &ID2D1RenderTarget, pal: &Palette, b: &ID2D1
     let def = rf(cx - 70.0, r.bottom - 38.0, cx + 70.0, r.bottom - 12.0);
     fill_rr(rt, b, def, 6.0, pal.field);
     b.SetColor(&pal.text);
-    text(rt, &tr("Usar como Padrão"), &s().f.ql_button.clone(), def, &bb);
+    text(rt, tr_ref("Usar como Padrão"), &s().f.ql_button.clone(), def, &bb);
     ctls.push(OptCtl { r: def, id: OPT_DEFAULT_VIEW });
     ctls.push(OptCtl { r, id: 0 }); // o resto do painel (consome o clique)
     s().opt_ctls = ctls;

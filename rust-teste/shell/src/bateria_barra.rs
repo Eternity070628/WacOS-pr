@@ -194,7 +194,7 @@ fn sc() -> f32 {
 }
 unsafe fn text(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, t: &str, r: RectF, tf: &IDWriteTextFormat, c: Cor) {
     br.SetColor(&c);
-    dc.DrawText(&w(t), tf, &r, br, D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+    comum::texto::desenhar(dc, crate::ui::dw(), t, tf, r, br, D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }
 fn layer(dc: &ID2D1DeviceContext, op: f32) {
     let lp = D2D1_LAYER_PARAMETERS1 { contentBounds: rf(-1e7, -1e7, 1e7, 1e7), geometricMask: std::mem::ManuallyDrop::new(None), maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, maskTransform: mat::ident(), opacity: op, opacityBrush: std::mem::ManuallyDrop::new(None), layerOptions: D2D1_LAYER_OPTIONS1_NONE };
@@ -230,7 +230,7 @@ unsafe fn paint_on(dc: &ID2D1DeviceContext, fade: f32) {
     }
     let left = DWRITE_TEXT_ALIGNMENT_LEADING;
     // 1ª linha: "Bateria" em negrito e a porcentagem à direita, em cinza (como no Mac)
-    text(dc, &br, &tr("Bateria"), rf(PAD, 10.0, mw - 70.0, 32.0), &ui::format(13.5, DWRITE_FONT_WEIGHT_BOLD, false, left), p.text);
+    text(dc, &br, tr_ref("Bateria"), rf(PAD, 10.0, mw - 70.0, 32.0), &ui::format(13.5, DWRITE_FONT_WEIGHT_BOLD, false, left), p.text);
     text(dc, &br, &format!("{}%", st.pct), rf(mw - 90.0, 10.0, mw - PAD, 32.0), &ui::format(13.0, DWRITE_FONT_WEIGHT_NORMAL, false, DWRITE_TEXT_ALIGNMENT_TRAILING), p.text2);
     // 2ª linha: a fonte de energia
     let fonte = tr(if st.carregador { "Fonte de Energia: Carregador" } else { "Fonte de Energia: Bateria" });
@@ -244,7 +244,7 @@ unsafe fn paint_on(dc: &ID2D1DeviceContext, fade: f32) {
         br.SetColor(&p.hover);
         dc.FillRoundedRectangle(&rr(st.ajustes, 6.0, 6.0), &br);
     }
-    text(dc, &br, &tr("Ajustes de Bateria…"), rf(PAD, st.ajustes.top, mw - PAD, st.ajustes.bottom), &ui::format(13.0, DWRITE_FONT_WEIGHT_NORMAL, false, left), p.text);
+    text(dc, &br, tr_ref("Ajustes de Bateria…"), rf(PAD, st.ajustes.top, mw - PAD, st.ajustes.bottom), &ui::format(13.0, DWRITE_FONT_WEIGHT_NORMAL, false, left), p.text);
     dc.PopLayer();
 }
 /// Sequoia: o menu da Bateria do Mac

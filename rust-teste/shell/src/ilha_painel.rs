@@ -171,13 +171,8 @@ fn medir(t: &str, tf: &IDWriteTextFormat, larg: f32) -> (f32, f32) {
     if t.is_empty() {
         return (0.0, 0.0);
     }
-    unsafe {
-        if let Ok(lay) = ui::dw().CreateTextLayout(&w(t), tf, larg.max(10.0), 10000.0) {
-            let mut m = DWRITE_TEXT_METRICS::default();
-            if lay.GetMetrics(&mut m).is_ok() {
-                return (m.widthIncludingTrailingWhitespace.min(larg), m.height);
-            }
-        }
+    if let Some(m) = comum::texto::medidas(ui::dw(), tf, t, larg.max(10.0), 10000.0) {
+        return (m.widthIncludingTrailingWhitespace.min(larg), m.height);
     }
     (larg, 16.0)
 }
@@ -579,7 +574,7 @@ unsafe fn px_conversa(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, ca: Re
     if msgs.is_empty() && !pensando {
         let my = (area.top + area.bottom) / 2.0;
         sym(dc, br, "captions.bubble.fill", around((area.left + area.right) / 2.0, my - 22.0, 34.0, 30.0), col(1.0, 1.0, 1.0, 0.18));
-        text(dc, br, &tr("Aperte Win+J e fale com a IA."), &fonte_n(12.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER), rf(area.left, my + 2.0, area.right, my + 20.0), GRAY);
+        text(dc, br, comum::tr_ref("Aperte Win+J e fale com a IA."), &fonte_n(12.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER), rf(area.left, my + 2.0, area.right, my + 20.0), GRAY);
         px_menu_ia(dc, br);
         return;
     }
@@ -695,7 +690,7 @@ unsafe fn px_conversa(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, ca: Re
         if p.copiado_i == *i as i32 && now - p.copiado_at < 1300.0 {
             let cx = if *eu { r.left - 6.0 } else { r.right + 6.0 };
             let q = if *eu { rf(cx - 80.0, r.top, cx, r.top + 18.0) } else { rf(cx, r.top, cx + 80.0, r.top + 18.0) };
-            text(dc, br, &tr("Copiado"), if *eu { &f.small_r } else { &f.small }, q, GREEN);
+            text(dc, br, comum::tr_ref("Copiado"), if *eu { &f.small_r } else { &f.small }, q, GREEN);
         }
         add_hit(HitId::ChatMsg, r, *i as i32);
         if !links.is_empty() {
@@ -795,7 +790,7 @@ unsafe fn px_memoria(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, r: Rect
         mancha(dc, centro, 60.0 * respira, 60.0 * respira, alfa(acc(), 0.25));
         br.SetColor(&tinta(&WHITE));
         dc.FillEllipse(&ell(centro, 7.0 * respira, 7.0 * respira), br);
-        text(dc, br, &tr("Nada guardado. Diga: “lembra que eu prefiro respostas curtas”."), &f.small_c, rf(r.left, centro.y + 22.0, r.right, centro.y + 40.0), GRAY);
+        text(dc, br, comum::tr_ref("Nada guardado. Diga: “lembra que eu prefiro respostas curtas”."), &f.small_c, rf(r.left, centro.y + 22.0, r.right, centro.y + 40.0), GRAY);
         return;
     }
     let n = mem.len().min(48);
@@ -1063,7 +1058,7 @@ unsafe fn px_timer(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, ca: RectF
     let q = hq(HitId::TSom, 0);
     chip(dc, br, sr, 14.0, q);
     sym(dc, br, "bell.badge.fill", around(sr.left + 17.0, (sr.top + sr.bottom) / 2.0, 13.0, 13.0), laranja);
-    text(dc, br, &tr("Ao terminar"), &f.sub, rf(sr.left + 31.0, sr.top, sr.right - 90.0, sr.bottom), GRAY);
+    text(dc, br, comum::tr_ref("Ao terminar"), &f.sub, rf(sr.left + 31.0, sr.top, sr.right - 90.0, sr.bottom), GRAY);
     text(dc, br, &som, &f.title, rf(sr.right - 92.0, sr.top, sr.right - 24.0, sr.bottom), WHITE);
     sym(dc, br, "chevron.right", around(sr.right - 14.0, (sr.top + sr.bottom) / 2.0, 6.0, 10.0), GRAY);
     add_hit(HitId::TSom, sr, 0);
@@ -1130,7 +1125,7 @@ unsafe fn px_timer(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, ca: RectF
         }
         // os recentes à direita
         {
-            text(dc, br, &tr("Recentes"), &f.small, rf(rx, ca.top, ca.right, ca.top + 14.0), GRAY);
+            text(dc, br, comum::tr_ref("Recentes"), &f.small, rf(rx, ca.top, ca.right, ca.top + 14.0), GRAY);
             let mut y = ca.top + 20.0;
             for secs in px_recentes() {
                 if y + 32.0 > sr.top - 6.0 {
@@ -1219,15 +1214,15 @@ unsafe fn px_copiados(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, ca: Re
     if st.clips.is_empty() {
         let my = (ca.top + ca.bottom) / 2.0;
         sym(dc, br, "paperclip", around((ca.left + ca.right) / 2.0, my - 22.0, 30.0, 32.0), col(1.0, 1.0, 1.0, 0.2));
-        text(dc, br, &tr("O que você copiar aparece aqui"), &fonte_n(12.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER), rf(ca.left, my + 2.0, ca.right, my + 20.0), GRAY);
+        text(dc, br, comum::tr_ref("O que você copiar aparece aqui"), &fonte_n(12.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER), rf(ca.left, my + 2.0, ca.right, my + 20.0), GRAY);
         return;
     }
     // o título e "Limpar" em cima; a lista embaixo
     sym(dc, br, "paperclip", around(ca.left + 8.0, ca.top + 11.0, 13.0, 14.0), acc());
-    text(dc, br, &tr("Copiados"), &f.val, rf(ca.left + 22.0, ca.top - 1.0, ca.right - 90.0, ca.top + 23.0), WHITE);
+    text(dc, br, comum::tr_ref("Copiados"), &f.val, rf(ca.left + 22.0, ca.top - 1.0, ca.right - 90.0, ca.top + 23.0), WHITE);
     let lr = rf(ca.right - 74.0, ca.top, ca.right, ca.top + 22.0);
     chip(dc, br, lr, 11.0, hq(HitId::ClipClr, 0));
-    text(dc, br, &tr("Limpar"), &f.small_c, lr, if hover(HitId::ClipClr, 0) { WHITE } else { GRAY });
+    text(dc, br, comum::tr_ref("Limpar"), &f.small_c, lr, if hover(HitId::ClipClr, 0) { WHITE } else { GRAY });
     add_hit(HitId::ClipClr, lr, 0);
     let ca = rf(ca.left, ca.top + 32.0, ca.right, ca.bottom);
     let tf = fonte_q(12.0, DWRITE_FONT_WEIGHT_NORMAL);
@@ -1272,7 +1267,7 @@ unsafe fn px_copiados(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, ca: Re
         let ty = (r.top + r.bottom) / 2.0 - th.min(34.0) / 2.0 - 1.0;
         let tr_ = rf(ic.right + 10.0, ty.max(r.top + 5.0), r.right - 64.0, r.bottom - 5.0);
         if flash {
-            text(dc, br, &tr("Copiado"), &f.title, rf(tr_.left, r.top, tr_.right, r.bottom), GREEN);
+            text(dc, br, comum::tr_ref("Copiado"), &f.title, rf(tr_.left, r.top, tr_.right, r.bottom), GREEN);
         } else {
             br.SetColor(&tinta(&WHITE));
             dc.DrawText(&w(&t), &tf, &tr_, br, D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, DWRITE_MEASURING_MODE_NATURAL);
@@ -1281,7 +1276,7 @@ unsafe fn px_copiados(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, ca: Re
             let cr = rf(r.right - 56.0, r.top + 13.0, r.right - 10.0, r.bottom - 13.0);
             br.SetColor(&tinta(&alfa(acc(), 0.3 * q.min(1.0))));
             dc.FillRoundedRectangle(&comum::rr(cr, 12.0, 12.0), br);
-            text(dc, br, &tr("Copiar"), &f.small_c, cr, alfa(WHITE, q.min(1.0)));
+            text(dc, br, comum::tr_ref("Copiar"), &f.small_c, cr, alfa(WHITE, q.min(1.0)));
         }
         dc.SetTransform(&old);
         add_hit(HitId::Clip, r, i as i32);
@@ -1581,7 +1576,7 @@ unsafe fn px_pc(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, ca: RectF) {
     }
     // os discos
     let mut y = ca.top + chh + 14.0;
-    text(dc, br, &tr("Discos"), &f.small, rf(ca.left + 2.0, y, ca.right, y + 14.0), GRAY);
+    text(dc, br, comum::tr_ref("Discos"), &f.small, rf(ca.left + 2.0, y, ca.right, y + 14.0), GRAY);
     y += 18.0;
     let tem_bat = {
         let mut ps = SYSTEM_POWER_STATUS::default();
@@ -1847,7 +1842,7 @@ unsafe fn px_inicio(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, ca: Rect
         add_hit(HitId::Painel, wb, 8);
     } else {
         quadradinho(dc, br, rf(wb.left + 11.0, wb.top + 11.0, wb.left + 31.0, wb.top + 31.0), SECAO_COR[8], "timer");
-        text(dc, br, &tr("Timer"), &f.title, rf(wb.left + 37.0, wb.top + 11.0, wb.right - 6.0, wb.top + 31.0), WHITE);
+        text(dc, br, comum::tr_ref("Timer"), &f.title, rf(wb.left + 37.0, wb.top + 11.0, wb.right - 6.0, wb.top + 31.0), WHITE);
         let qw = (wb.right - wb.left - 22.0 - 8.0) / 3.0;
         for (j, m) in [5, 10, 25].iter().enumerate() {
             let q = rf(wb.left + 11.0 + j as f32 * (qw + 4.0), wb.bottom - 32.0, wb.left + 11.0 + j as f32 * (qw + 4.0) + qw, wb.bottom - 10.0);
@@ -1884,7 +1879,7 @@ unsafe fn px_inicio(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, ca: Rect
     let tk = rf(x2, ev.bottom + gap, r, g1);
     cartao(dc, br, tk, 13.0, false);
     quadradinho(dc, br, rf(tk.left + 11.0, tk.top + 11.0, tk.left + 31.0, tk.top + 31.0), SECAO_COR[3], "checklist");
-    text(dc, br, &tr("Tarefas"), &f.title, rf(tk.left + 38.0, tk.top + 11.0, tk.right - 40.0, tk.top + 31.0), WHITE);
+    text(dc, br, comum::tr_ref("Tarefas"), &f.title, rf(tk.left + 38.0, tk.top + 11.0, tk.right - 40.0, tk.top + 31.0), WHITE);
     if rs.tarefas_abertas > 0 {
         let bb = rf(tk.right - 36.0, tk.top + 14.0, tk.right - 10.0, tk.top + 28.0);
         br.SetColor(&tinta(&col(1.0, 1.0, 1.0, 0.12)));
@@ -1897,7 +1892,7 @@ unsafe fn px_inicio(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, ca: Rect
     let mut yy = tk.top + 38.0;
     if abertas.is_empty() {
         sym(dc, br, "checkmark", around((tk.left + tk.right) / 2.0, (yy + tk.bottom) / 2.0 - 8.0, 16.0, 14.0), GREEN);
-        text(dc, br, &tr("Nenhuma tarefa aberta"), &f.small_c, rf(tk.left, (yy + tk.bottom) / 2.0 + 2.0, tk.right, (yy + tk.bottom) / 2.0 + 16.0), GRAY);
+        text(dc, br, comum::tr_ref("Nenhuma tarefa aberta"), &f.small_c, rf(tk.left, (yy + tk.bottom) / 2.0 + 2.0, tk.right, (yy + tk.bottom) / 2.0 + 16.0), GRAY);
     }
     for &i in &abertas {
         if yy + 22.0 > tk.bottom - 6.0 {
@@ -1943,7 +1938,7 @@ unsafe fn px_card_musica(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, k1:
         text(dc, br, &st.m.title.clone(), &f.title, rf(tx, capa.top + 14.0, k1.right - 10.0, capa.top + 31.0), WHITE);
         text(dc, br, &st.m.artist.clone(), &f.small, rf(tx, capa.top + 31.0, k1.right - 10.0, capa.top + 45.0), clarear(tc, 0.7));
     } else {
-        text(dc, br, &tr("Nada tocando"), &f.title, rf(tx, capa.top + 14.0, k1.right - 10.0, capa.top + 31.0), GRAY);
+        text(dc, br, comum::tr_ref("Nada tocando"), &f.title, rf(tx, capa.top + 14.0, k1.right - 10.0, capa.top + 31.0), GRAY);
     }
     let (bb, pr) = (k1.bottom - 12.0, 14.0);
     let mut bandas = [0.0f32; crate::espectro::N];
@@ -2632,7 +2627,7 @@ unsafe fn px_controle(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, ca: Re
             text(dc, br, &st.m.title.clone(), &f.title, rf(capa.right + 12.0, capa.top + 8.0, tp.right - 12.0, capa.top + 26.0), WHITE);
             text(dc, br, &st.m.artist.clone(), &f.small, rf(capa.right + 12.0, capa.top + 27.0, tp.right - 12.0, capa.top + 42.0), GRAY);
         } else {
-            text(dc, br, &tr("Nada tocando"), &f.title, rf(capa.right + 12.0, capa.top + 16.0, tp.right - 12.0, capa.top + 34.0), GRAY);
+            text(dc, br, comum::tr_ref("Nada tocando"), &f.title, rf(capa.right + 12.0, capa.top + 16.0, tp.right - 12.0, capa.top + 34.0), GRAY);
         }
         let cy = (capa.bottom + tp.bottom) / 2.0 + 2.0;
         let cx = (tp.left + tp.right) / 2.0;
@@ -2667,7 +2662,7 @@ unsafe fn px_controle(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, ca: Re
         vidro_mod(dc, br, fo, 27.0, q);
         let cy = (fo.top + fo.bottom) / 2.0;
         cc_redondo(dc, br, pt(fo.left + 34.0, cy), HitId::CcFoco, "moon.fill", e.focus as i32, hexcor(0x5e5ce6, 1.0));
-        text(dc, br, &tr("Foco"), &f.title, rf(fo.left + 62.0, cy - 17.0, fo.right - 10.0, cy + 1.0), WHITE);
+        text(dc, br, comum::tr_ref("Foco"), &f.title, rf(fo.left + 62.0, cy - 17.0, fo.right - 10.0, cy + 1.0), WHITE);
         text(dc, br, &tr(if e.focus { "Ligado" } else { "Desligado" }), &f.small, rf(fo.left + 62.0, cy + 1.0, fo.right - 10.0, cy + 16.0), GRAY);
         add_hit(HitId::CcFoco, fo, 0);
     }
@@ -2676,7 +2671,7 @@ unsafe fn px_controle(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, ca: Re
         let q = hq(HitId::CcEscuro, 0);
         vidro_mod(dc, br, de, 27.0, q);
         cc_redondo(dc, br, pt((de.left + de.right) / 2.0, de.top + (de.bottom - de.top) * 0.42), HitId::CcEscuro, "circle.lefthalf.filled", e.escuro as i32, hexcor(0x8e8e9a, 1.0));
-        text(dc, br, &tr("Modo Escuro"), &f.small_c, rf(de.left + 4.0, de.bottom - 20.0, de.right - 4.0, de.bottom - 5.0), WHITE);
+        text(dc, br, comum::tr_ref("Modo Escuro"), &f.small_c, rf(de.left + 4.0, de.bottom - 20.0, de.right - 4.0, de.bottom - 5.0), WHITE);
         add_hit(HitId::CcEscuro, de, 0);
     }
     // o atalho para os Ajustes da Ilha
@@ -2685,7 +2680,7 @@ unsafe fn px_controle(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, ca: Re
     vidro_mod(dc, br, aj, 27.0, q);
     let k = 1.0 + 0.12 * q;
     sym(dc, br, "gearshape.fill", around((aj.left + aj.right) / 2.0, aj.top + (aj.bottom - aj.top) * 0.42, 22.0 * k, 22.0 * k), WHITE);
-    text(dc, br, &tr("Ajustes da Ilha"), &f.small_c, rf(aj.left + 4.0, aj.bottom - 20.0, aj.right - 4.0, aj.bottom - 5.0), WHITE);
+    text(dc, br, comum::tr_ref("Ajustes da Ilha"), &f.small_c, rf(aj.left + 4.0, aj.bottom - 20.0, aj.right - 4.0, aj.bottom - 5.0), WHITE);
     add_hit(HitId::Gear, aj, 1);
     // Tela e Som
     if !cc_oculto("tela") {
@@ -2693,7 +2688,7 @@ unsafe fn px_controle(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, ca: Re
         let tem = e.bright >= 0.0;
         cc_faixa(dc, br, t1, 0, &tr("Tela"), px_cc_valor(0, e.bright.max(0.0)), "sun.max.fill", tem);
         if !tem {
-            text(dc, br, &tr("Indisponível"), &f.small_r, rf(t1.left, t1.top + 10.0, t1.right - 16.0, t1.top + 28.0), GRAY);
+            text(dc, br, comum::tr_ref("Indisponível"), &f.small_r, rf(t1.left, t1.top + 10.0, t1.right - 16.0, t1.top + 28.0), GRAY);
         }
     }
     if !cc_oculto("som") {
@@ -2829,7 +2824,7 @@ unsafe fn px_ajustes_corpo(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, c
     let f = fonts();
     let mut y = ca.top;
     sym(dc, br, "gearshape.fill", around(ca.left + 8.0, y + 11.0, 15.0, 15.0), acc());
-    text(dc, br, &tr("Ajustes da Ilha"), &f.val, rf(ca.left + 24.0, y - 1.0, ca.right - 200.0, y + 23.0), WHITE);
+    text(dc, br, comum::tr_ref("Ajustes da Ilha"), &f.val, rf(ca.left + 24.0, y - 1.0, ca.right - 200.0, y + 23.0), WHITE);
     let mais = tr("Abrir Ajustes");
     let mw = largura_texto(&mais, &f.small) + 26.0;
     let mr = rf(ca.right - mw, y, ca.right, y + 22.0);
@@ -2875,7 +2870,7 @@ unsafe fn px_ajustes_corpo(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, c
     }
     y += 62.0;
     // as páginas do trilho
-    text(dc, br, &tr("Páginas"), &f.small, rf(ca.left + 2.0, y, ca.right, y + 14.0), GRAY);
+    text(dc, br, comum::tr_ref("Páginas"), &f.small, rf(ca.left + 2.0, y, ca.right, y + 14.0), GRAY);
     y += 20.0;
     let (fh, fg) = (28.0, 6.0);
     let mut x = ca.left;
@@ -2894,7 +2889,7 @@ unsafe fn px_ajustes_corpo(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, c
     }
     y += fh + 16.0;
     // os módulos dos Controles
-    text(dc, br, &tr("Controles"), &f.small, rf(ca.left + 2.0, y, ca.right, y + 14.0), GRAY);
+    text(dc, br, comum::tr_ref("Controles"), &f.small, rf(ca.left + 2.0, y, ca.right, y + 14.0), GRAY);
     y += 20.0;
     x = ca.left;
     const SIMB: [&str; 7] = ["wifi", "dot.radiowaves.left.and.right", "moon.fill", "circle.lefthalf.filled", "sun.max.fill", "speaker.wave.2.fill", "music.note"];
@@ -3189,7 +3184,7 @@ unsafe fn px_lista_conversas(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush,
     br.SetColor(&tinta(&col(1.0, 1.0, 1.0, 0.075 + 0.05 * q.min(1.0))));
     dc.FillRoundedRectangle(&comum::rr(nr, 10.0, 10.0), br);
     sym(dc, br, "square.and.pencil", around(nr.left + 16.0, (nr.top + nr.bottom) / 2.0, 13.0, 13.0), acc());
-    text(dc, br, &tr("Nova conversa"), &f.title, rf(nr.left + 30.0, nr.top, nr.right - 6.0, nr.bottom), WHITE);
+    text(dc, br, comum::tr_ref("Nova conversa"), &f.title, rf(nr.left + 30.0, nr.top, nr.right - 6.0, nr.bottom), WHITE);
     dc.SetTransform(&old);
     add_hit(HitId::ConvNova, nr, 0);
     // "Conversa por voz": a ligação
@@ -3200,11 +3195,11 @@ unsafe fn px_lista_conversas(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush,
     br.SetColor(&tinta(&col(1.0, 1.0, 1.0, 0.075 + 0.05 * ql.min(1.0))));
     dc.FillRoundedRectangle(&comum::rr(lr, 10.0, 10.0), br);
     sym(dc, br, "waveform", around(lr.left + 16.0, (lr.top + lr.bottom) / 2.0, 14.0, 13.0), acc());
-    text(dc, br, &tr("Conversa por voz"), &f.title, rf(lr.left + 30.0, lr.top, lr.right - 6.0, lr.bottom), WHITE);
+    text(dc, br, comum::tr_ref("Conversa por voz"), &f.title, rf(lr.left + 30.0, lr.top, lr.right - 6.0, lr.bottom), WHITE);
     dc.SetTransform(&old);
     add_hit(HitId::LigaIni, lr, 0);
     let nr = lr;
-    text(dc, br, &tr("Conversas"), &f.small, rf(r.left + 4.0, nr.bottom + 8.0, r.right, nr.bottom + 22.0), GRAY);
+    text(dc, br, comum::tr_ref("Conversas"), &f.small, rf(r.left + 4.0, nr.bottom + 8.0, r.right, nr.bottom + 22.0), GRAY);
     // as conversas, as mais novas em cima (rola com a roda)
     let lista = rf(r.left, nr.bottom + 26.0, r.right, r.bottom);
     let mut ordem: Vec<usize> = (0..v.len()).filter(|&i| !v[i].msgs.is_empty() || i == cur).collect();
@@ -3429,7 +3424,7 @@ unsafe fn px_ligacao(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, ca: Rec
         dc.DrawText(&w(&frase), &tf, &tr_, br, D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, DWRITE_MEASURING_MODE_NATURAL);
         let _ = comum::cjk::alinhar(&tf, DWRITE_TEXT_ALIGNMENT_LEADING);
     } else if falando || a.fase == IaFase::Pensando {
-        text(dc, br, &tr("Toque para interromper"), &f.small_c, rf(ca.left, ey + 24.0, ca.right, ey + 38.0), GRAY2);
+        text(dc, br, comum::tr_ref("Toque para interromper"), &f.small_c, rf(ca.left, ey + 24.0, ca.right, ey + 38.0), GRAY2);
     }
     // os botões: mudo e encerrar
     let by = ca.bottom - 34.0;
@@ -3446,7 +3441,7 @@ unsafe fn px_ligacao(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, ca: Rec
                 br.SetColor(&tinta(&col(0.1, 0.1, 0.12, 1.0)));
                 dc.DrawLine(pt(bc.x - 9.0, bc.y - 9.0), pt(bc.x + 9.0, bc.y + 9.0), br, 2.2, redondo().as_ref());
             }
-            text(dc, br, &tr("Mudo"), &f.small_c, rf(bc.x - 50.0, by + 30.0, bc.x + 50.0, by + 44.0), GRAY);
+            text(dc, br, comum::tr_ref("Mudo"), &f.small_c, rf(bc.x - 50.0, by + 30.0, bc.x + 50.0, by + 44.0), GRAY);
         } else {
             mancha(dc, bc, r * 1.6, r * 1.6, col(1.0, 0.23, 0.19, 0.25 * q.clamp(0.0, 1.0)));
             br.SetColor(&tinta(&hexcor(0xff3b30, 1.0)));
@@ -3460,7 +3455,7 @@ unsafe fn px_ligacao(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, ca: Rec
             dc.FillRoundedRectangle(&comum::rr(rf(bc.x - 3.5 * kk, bc.y - 11.0 * kk, bc.x + 5.5 * kk, bc.y - 5.0 * kk), 2.5, 2.5), br);
             dc.FillRoundedRectangle(&comum::rr(rf(bc.x - 3.5 * kk, bc.y + 5.0 * kk, bc.x + 5.5 * kk, bc.y + 11.0 * kk), 2.5, 2.5), br);
             dc.SetTransform(&old);
-            text(dc, br, &tr("Encerrar ligação"), &f.small_c, rf(bc.x - 50.0, by + 30.0, bc.x + 50.0, by + 44.0), GRAY);
+            text(dc, br, comum::tr_ref("Encerrar ligação"), &f.small_c, rf(bc.x - 50.0, by + 30.0, bc.x + 50.0, by + 44.0), GRAY);
         }
         add_hit(*id, around(bc.x, bc.y, 56.0, 56.0), 0);
     }

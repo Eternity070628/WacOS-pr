@@ -161,7 +161,7 @@ unsafe fn px_menu_ia(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush) {
     br.SetColor(&tinta(&col(1.0, 1.0, 1.0, 0.12)));
     dc.DrawRoundedRectangle(&comum::rr(caixa, 12.0, 12.0), br, 0.8, None);
     if itens.is_empty() {
-        text(dc, br, &tr("Nenhuma IA configurada"), &f.small_c, rf(caixa.left, caixa.top, caixa.right, caixa.bottom), GRAY);
+        text(dc, br, comum::tr_ref("Nenhuma IA configurada"), &f.small_c, rf(caixa.left, caixa.top, caixa.right, caixa.bottom), GRAY);
     }
     for (i, (t, on)) in itens.iter().enumerate() {
         let r = rf(caixa.left + 4.0, caixa.top + pad + i as f32 * rh, caixa.right - 4.0, caixa.top + pad + (i + 1) as f32 * rh);

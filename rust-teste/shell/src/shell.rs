@@ -232,7 +232,19 @@ fn display_filter_matches_only_whole_device_names() {
 }
 
 pub fn setting(key: &str, def: &str) -> String {
-    SETTINGS.read().unwrap().get(key).cloned().unwrap_or_else(|| def.to_string())
+    ajustes::valor(&SETTINGS.read().unwrap(), key, def).to_owned()
+}
+/// Uma comparação simples não precisa alocar uma String em toda pintura.
+/// A trava é solta aqui, antes que o chamador execute qualquer ação.
+pub fn setting_is(key: &str, def: &str, esperado: &str) -> bool {
+    ajustes::valor(&SETTINGS.read().unwrap(), key, def) == esperado
+}
+pub fn tema_escuro() -> Option<bool> {
+    match ajustes::valor(&SETTINGS.read().unwrap(), "tema", "auto") {
+        "claro" => Some(false),
+        "escuro" => Some(true),
+        _ => None,
+    }
 }
 pub fn app_matches(list: &str, path: &str) -> bool {
     let name = path.rsplit(['\\', '/']).next().unwrap_or("").to_lowercase();

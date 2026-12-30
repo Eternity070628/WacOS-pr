@@ -172,7 +172,7 @@ unsafe fn ql_text_lines(rt: &ID2D1RenderTarget, b: &ID2D1SolidColorBrush, page: 
         s().ql_text_shown = true;
         s().ql_text_max = 0.0;
         let mono = s().f.mono.clone();
-        text(rt, &tr("Carregando…"), &mono, rf(page.left + left, page.top + top, page.right - 10.0, page.top + top + lh), &br(b));
+        text(rt, tr_ref("Carregando…"), &mono, rf(page.left + left, page.top + top, page.right - 10.0, page.top + top + lh), &br(b));
         return;
     }
     let vis = page.bottom - page.top;

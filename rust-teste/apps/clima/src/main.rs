@@ -691,7 +691,7 @@ fn paint_golden() {
         glass_field(sr, dark);
         icon_search(pt(27.0, 80.0), gray, 0.9);
         if app2d::s().field.h.0.is_null() {
-            text(&tr("Buscar"), tf("searchg"), rf(40.0, sr.top, sr.right - 10.0, sr.bottom), gray);
+            text(tr_ref("Buscar"), tf("searchg"), rf(40.0, sr.top, sr.right - 10.0, sr.bottom), gray);
         }
         hit(2, 0, sr);
         let mut y = 108.0;
@@ -769,7 +769,7 @@ fn paint_golden() {
         text("km/h", tf("hdr"), rf(c.x - 20.0, c.y + 3.0, c.x + 20.0, c.y + 15.0), white);
     }
     glass_card(c3);
-    text(&tr("Condições"), tf("condtitle"), rf(c3.left + 14.0, c3.top + 10.0, c3.right, c3.top + 28.0), white);
+    text(tr_ref("Condições"), tf("condtitle"), rf(c3.left + 14.0, c3.top + 10.0, c3.right, c3.top + 28.0), white);
     text(&if unidade_f() { tr("Temperatura (°C)").replace("°C", "°F") } else { tr("Temperatura (°C)") }, tf("hdr"), rf(c3.left + 14.0, c3.top + 26.0, c3.right, c3.top + 40.0), dim);
     {
         let now = now_unix();
@@ -946,7 +946,7 @@ fn paint() {
     let (pad, y0) = (20.0, 236.0);
     let hr = rf(sb + pad, y0, sz.width - pad, y0 + 124.0);
     fill(hr, rgb(255, 255, 255, 0.14), 14.0);
-    text(&tr("PREVISÃO POR HORA"), tf("small"), rf(hr.left + 14.0, hr.top + 6.0, hr.right, hr.top + 26.0), dim);
+    text(tr_ref("PREVISÃO POR HORA"), tf("small"), rf(hr.left + 14.0, hr.top + 6.0, hr.right, hr.top + 26.0), dim);
     let now = now_unix();
     let start = w.hours.iter().rposition(|h| h.t <= now).unwrap_or(0);
     let n = 24.min(w.hours.len().saturating_sub(start));
@@ -963,7 +963,7 @@ fn paint() {
     let col_w = (ww - 3.0 * pad) / 2.0;
     let dr = rf(sb + pad, hr.bottom + pad, sb + pad + col_w, sz.height - pad);
     fill(dr, rgb(255, 255, 255, 0.14), 14.0);
-    text(&tr("PREVISÃO PARA 10 DIAS"), tf("small"), rf(dr.left + 14.0, dr.top + 6.0, dr.right, dr.top + 26.0), dim);
+    text(tr_ref("PREVISÃO PARA 10 DIAS"), tf("small"), rf(dr.left + 14.0, dr.top + 6.0, dr.right, dr.top + 26.0), dim);
     let lo = w.days.iter().map(|d| d.lo).fold(999.0f32, f32::min);
     let hi = w.days.iter().map(|d| d.hi).fold(-999.0f32, f32::max);
     let row_h = 44.0f32.min((dr.bottom - dr.top - 34.0) / w.days.len().max(1) as f32);

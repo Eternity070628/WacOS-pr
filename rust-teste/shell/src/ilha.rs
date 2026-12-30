@@ -109,7 +109,7 @@ fn conversa_encerra() {
 static CONTINUO: AtomicBool = AtomicBool::new(false);
 static REOUVIR: AtomicBool = AtomicBool::new(false);
 fn continuo_ligado() -> bool {
-    shell::setting("ilha_ia_continuo", "0") == "1"
+    shell::setting_is("ilha_ia_continuo", "0", "1")
 }
 /// volta a ouvir na conversa contínua
 fn cont_ouvir() {
@@ -2035,7 +2035,7 @@ pub fn media_start() {
         return;
     }
     // a ilha só lê este ajuste quando abre; com ela desligada, o widget de música também precisa respeitá-lo
-    CAPA_BUSCA.store(shell::setting("ilha_capa_busca", "1") != "0", Ordering::Relaxed);
+    CAPA_BUSCA.store(!shell::setting_is("ilha_capa_busca", "1", "0"), Ordering::Relaxed);
     with_m(|m| {
         m.wake = true;
         m.rebind = true;
@@ -3554,15 +3554,7 @@ fn ia_mede(t: &str) -> f32 {
     if t.is_empty() {
         return 0.0;
     }
-    let mut h = 0.0;
-    unsafe {
-        if let Ok(lay) = ui::dw().CreateTextLayout(&w(t), tf, IA_W - 32.0, 1000.0) {
-            let mut m = DWRITE_TEXT_METRICS::default();
-            if lay.GetMetrics(&mut m).is_ok() {
-                h = m.height;
-            }
-        }
-    }
+    let h = comum::texto::medidas(ui::dw(), tf, t, IA_W - 32.0, 1000.0).map_or(0.0, |m| m.height);
     let max = HMAX0 - 8.0 - if notch() { s().bar_pt } else { 0.0 } - IA_ROW - 12.0;
     h.ceil().clamp(14.0, max)
 }
@@ -3643,12 +3635,12 @@ fn ia_sistema() -> String {
     );
     // o modo agente (02/12/2026): com ele, o Claude Code/Codex faz o resto com as próprias ferramentas
     let cli = matches!(shell::setting("siri_provedor", "0").as_str(), "11" | "12");
-    if cli && shell::setting("ilha_ia_agente", "0") == "1" {
+    if cli && shell::setting_is("ilha_ia_agente", "0", "1") {
         t += " AGENT MODE IS ON: besides the @ commands above, you can do anything else the user asks on this PC yourself, with your own tools (run PowerShell or other commands, read and edit files, control apps and windows, for example close a Chrome tab or change a setting). Do it instead of saying you can't; keep the @ commands for the simple things they cover. Before anything destructive or hard to undo, ask first.";
     } else if crate::siri::agente_api_ativo() {
         // GitLab #2: Groq, OpenAI e os outros por chave com a ferramenta run_powershell (siri_agente_api.rs)
         t += " AGENT MODE IS ON: besides the @ commands above, you can do other things the user asks on this PC yourself with the run_powershell tool. Do it instead of saying you can't; keep the @ commands for the simple things they cover. Before anything destructive or hard to undo, ask first.";
-    } else if shell::setting("ilha_ia_agente", "0") == "1" {
+    } else if shell::setting_is("ilha_ia_agente", "0", "1") {
         // GitLab #5: o modo agente ligado com Groq/Gemini/... (só o Claude Code e o Codex têm ferramentas próprias); antes
         // o texto mandava ligar um modo que já estava ligado
         t += " The agent mode is turned on, but it only works when the AI is Claude Code or Codex, and you are not one of them. If the user asks for something these commands can't do (editing files, closing a browser tab, changing a setting...), say briefly that you can't, and that for that the AI in Apple Intelligence & Siri settings must be Claude Code or Codex, or, with Groq, OpenAI and other services that use an API key (not Gemini), the option \"Agent mode with API services\" in the Island settings must be on.";
@@ -4143,7 +4135,7 @@ unsafe fn text(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, t: &str, tf: 
         return;
     }
     br.SetColor(&tinta(&c));
-    dc.DrawText(&w(t), tf, &r, br, D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, DWRITE_MEASURING_MODE_NATURAL);
+    comum::texto::desenhar(dc, crate::ui::dw(), t, tf, r, br, D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
 }
 unsafe fn glyph(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, g: u16, tf: &IDWriteTextFormat, r: RectF, c: Cor) {
     br.SetColor(&tinta(&c));
@@ -4689,7 +4681,7 @@ unsafe fn draw_clip(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, b: RectF
     let (l, r) = (b.left + 10.0, b.right - 10.0);
     if st.clips.is_empty() {
         sym(dc, br, "paperclip", around((l + r) / 2.0, y0 + 28.0, 20.0, 22.0), GRAY2);
-        text(dc, br, &tr("O que você copiar aparece aqui"), &f.small_c, rf(l, y0 + 46.0, r, y0 + 62.0), GRAY);
+        text(dc, br, tr_ref("O que você copiar aparece aqui"), &f.small_c, rf(l, y0 + 46.0, r, y0 + 62.0), GRAY);
         return;
     }
     let row_h = 23.0;
@@ -4724,7 +4716,7 @@ unsafe fn draw_clip(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, b: RectF
         y += row_h;
     }
     let cl = rf(r - 42.0, y0, r, y0 + 21.0);
-    text(dc, br, &tr("Limpar"), &f.small_c, cl, if hover(HitId::ClipClr, 0) { WHITE } else { GRAY });
+    text(dc, br, tr_ref("Limpar"), &f.small_c, cl, if hover(HitId::ClipClr, 0) { WHITE } else { GRAY });
     add_hit(HitId::ClipClr, cl, 0);
 }
 unsafe fn draw_shelf(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, b: RectF, y0: f32) {
@@ -4746,7 +4738,7 @@ unsafe fn draw_shelf(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, b: Rect
         let cy = (bx.top + bx.bottom) / 2.0;
         let c = if st.drag_in { WHITE } else { GRAY };
         sym(dc, br, "folder.badge.plus", around((l + r) / 2.0, cy - 12.0, 24.0, 20.0), c);
-        text(dc, br, &tr("Arraste arquivos para cá"), &f.small_c, rf(l, cy + 2.0, r, cy + 18.0), c);
+        text(dc, br, tr_ref("Arraste arquivos para cá"), &f.small_c, rf(l, cy + 2.0, r, cy + 18.0), c);
         return;
     }
     let tw = 56.0;
@@ -4772,7 +4764,7 @@ unsafe fn draw_shelf(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, b: Rect
         x += tw;
     }
     let cl = rf(r - 50.0, y0 + BODY_H - 30.0, r, y0 + BODY_H - 14.0);
-    text(dc, br, &tr("Limpar"), &f.small_r, cl, if hover(HitId::ShelfClr, 0) { WHITE } else { GRAY });
+    text(dc, br, tr_ref("Limpar"), &f.small_r, cl, if hover(HitId::ShelfClr, 0) { WHITE } else { GRAY });
     add_hit(HitId::ShelfClr, cl, 0);
 }
 unsafe fn spark(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, d: &VecDeque<f32>, r: RectF, mx: f32, c: Cor) {
@@ -6242,7 +6234,7 @@ unsafe fn draw_ia(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, b: RectF) 
         IaFase::Ouvindo => {
             let n = a.ouvido.chars().count();
             if n == 0 {
-                text(dc, br, &tr("Ouvindo…"), &f.title, linha, GRAY);
+                text(dc, br, tr_ref("Ouvindo…"), &f.title, linha, GRAY);
             } else {
                 // o fim do que está sendo dito fica à vista
                 let t = if n > 44 { format!("…{}", a.ouvido.chars().skip(n - 43).collect::<String>()) } else { a.ouvido.clone() };
@@ -6331,7 +6323,7 @@ unsafe fn draw_memoria(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, r: Re
     let mem = &crate::assistente::dados().memoria;
     if mem.is_empty() {
         let my = (r.top + r.bottom) / 2.0;
-        text(dc, br, &tr("Nada guardado. Diga: “lembra que eu prefiro respostas curtas”."), &f.small_c, rf(r.left, my - 9.0, r.right, my + 9.0), GRAY);
+        text(dc, br, tr_ref("Nada guardado. Diga: “lembra que eu prefiro respostas curtas”."), &f.small_c, rf(r.left, my - 9.0, r.right, my + 9.0), GRAY);
         return;
     }
     let pi = std::f32::consts::PI;
@@ -7188,7 +7180,7 @@ unsafe fn draw_personalizar(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, 
     }
     // a cor do corpo, embaixo das expressões (a 1ª: a cor natural do bicho, ou a de destaque no feijão)
     let ycor = y + 4.0 * 23.0 + 6.0;
-    text(dc, br, &tr("Cor"), &f.small, rf(card.left + 10.0, ycor, card.right - 8.0, ycor + 14.0), GRAY);
+    text(dc, br, tr_ref("Cor"), &f.small, rf(card.left + 10.0, ycor, card.right - 8.0, ycor + 14.0), GRAY);
     let salva = ia().m_cor;
     for i in 0..MASC_COR.len() {
         ia().m_cor = i;
@@ -7245,15 +7237,7 @@ fn largura_texto(t: &str, tf: &IDWriteTextFormat) -> f32 {
     if t.is_empty() {
         return 0.0;
     }
-    unsafe {
-        if let Ok(lay) = ui::dw().CreateTextLayout(&w(t), tf, 4000.0, 100.0) {
-            let mut m = DWRITE_TEXT_METRICS::default();
-            if lay.GetMetrics(&mut m).is_ok() {
-                return m.widthIncludingTrailingWhitespace;
-            }
-        }
-    }
-    0.0
+    comum::texto::medidas(ui::dw(), tf, t, 4000.0, 100.0).map_or(0.0, |m| m.widthIncludingTrailingWhitespace)
 }
 /// o campo "Escreva ou fale com ...": borda de 1,5 pt no degradê laranja→rosa→roxo→azul, que gira devagar quando a IA
 /// ouve ou pensa (como a luz da Siri), o texto com o cursor, o botão de mandar e o microfone redondo laranja→rosa
@@ -7507,7 +7491,7 @@ unsafe fn draw_inicio_grande(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush,
         text(dc, br, &st.m.title.clone(), &f.title, rf(tx, capa.top + 13.0, k1.right - 10.0, capa.top + 29.0), WHITE);
         text(dc, br, &st.m.artist.clone(), &f.small, rf(tx, capa.top + 29.0, k1.right - 10.0, capa.top + 43.0), clarear(tc, 0.7));
     } else {
-        text(dc, br, &tr("Nada tocando"), &f.title, rf(tx, capa.top + 13.0, k1.right - 10.0, capa.top + 29.0), GRAY);
+        text(dc, br, tr_ref("Nada tocando"), &f.title, rf(tx, capa.top + 13.0, k1.right - 10.0, capa.top + 29.0), GRAY);
     }
     // as barrinhas e o botão branco de pausar
     let (bb, pr) = (k1.bottom - 12.0, 13.5);
@@ -7895,7 +7879,7 @@ unsafe fn draw_medio_timer(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, b
         br.SetColor(&tinta(&col(1.0, 0.62, 0.04, 0.16)));
         dc.FillEllipse(&ell(c, 16.0, 16.0), br);
         sym(dc, br, "timer", around(c.x, c.y, 16.0, 16.0), ORANGE);
-        text(dc, br, &tr("Timer"), &fonte_painel(16.0, DWRITE_FONT_WEIGHT_BOLD), rf(l + 48.0, b.top + 18.0, b.right - 56.0, b.top + 42.0), WHITE);
+        text(dc, br, tr_ref("Timer"), &fonte_painel(16.0, DWRITE_FONT_WEIGHT_BOLD), rf(l + 48.0, b.top + 18.0, b.right - 56.0, b.top + 42.0), WHITE);
         let (gap, ch) = (8.0, 38.0);
         let cw = (r - l - 2.0 * gap) / 3.0;
         let y0 = b.top + 58.0;
@@ -7951,14 +7935,14 @@ unsafe fn draw_medio_clip(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, b:
     let st = s();
     let f = fonts();
     let (l, r) = (b.left + 16.0, b.right - 16.0);
-    text(dc, br, &tr("Transferência"), &fonte_painel(14.0, DWRITE_FONT_WEIGHT_BOLD), rf(l + 4.0, b.top + 18.0, b.right - 110.0, b.top + 38.0), WHITE);
+    text(dc, br, tr_ref("Transferência"), &fonte_painel(14.0, DWRITE_FONT_WEIGHT_BOLD), rf(l + 4.0, b.top + 18.0, b.right - 110.0, b.top + 38.0), WHITE);
     if st.clips.is_empty() {
         sym(dc, br, "paperclip", around((l + r) / 2.0, b.top + 76.0, 22.0, 24.0), GRAY2);
-        text(dc, br, &tr("O que você copiar aparece aqui"), &f.sub_c, rf(l, b.top + 98.0, r, b.top + 116.0), GRAY);
+        text(dc, br, tr_ref("O que você copiar aparece aqui"), &f.sub_c, rf(l, b.top + 98.0, r, b.top + 116.0), GRAY);
         return;
     }
     let cl = rf(b.right - 104.0, b.top + 18.0, b.right - 54.0, b.top + 38.0);
-    text(dc, br, &tr("Limpar"), &f.small_c, cl, if hover(HitId::ClipClr, 0) { WHITE } else { GRAY });
+    text(dc, br, tr_ref("Limpar"), &f.small_c, cl, if hover(HitId::ClipClr, 0) { WHITE } else { GRAY });
     add_hit(HitId::ClipClr, cl, 0);
     let rows = 4usize;
     let row_h = 26.0;
@@ -7997,7 +7981,7 @@ unsafe fn draw_medio_shelf(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, b
     let st = s();
     let f = fonts();
     let (l, r) = (b.left + 16.0, b.right - 16.0);
-    text(dc, br, &tr("Estante"), &fonte_painel(14.0, DWRITE_FONT_WEIGHT_BOLD), rf(l + 4.0, b.top + 18.0, b.right - 110.0, b.top + 38.0), WHITE);
+    text(dc, br, tr_ref("Estante"), &fonte_painel(14.0, DWRITE_FONT_WEIGHT_BOLD), rf(l + 4.0, b.top + 18.0, b.right - 110.0, b.top + 38.0), WHITE);
     let bx = rf(l, b.top + 46.0, r, b.bottom - 14.0);
     if st.shelf.is_empty() || st.drag_in {
         let ss = ui::d2d()
@@ -8013,11 +7997,11 @@ unsafe fn draw_medio_shelf(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, b
         let cy = (bx.top + bx.bottom) / 2.0;
         let c = if st.drag_in { WHITE } else { GRAY };
         sym(dc, br, "folder.badge.plus", around((l + r) / 2.0, cy - 12.0, 26.0, 22.0), c);
-        text(dc, br, &tr("Arraste arquivos para cá"), &f.sub_c, rf(l, cy + 4.0, r, cy + 22.0), c);
+        text(dc, br, tr_ref("Arraste arquivos para cá"), &f.sub_c, rf(l, cy + 4.0, r, cy + 22.0), c);
         return;
     }
     let cl = rf(b.right - 104.0, b.top + 18.0, b.right - 54.0, b.top + 38.0);
-    text(dc, br, &tr("Limpar"), &f.small_c, cl, if hover(HitId::ShelfClr, 0) { WHITE } else { GRAY });
+    text(dc, br, tr_ref("Limpar"), &f.small_c, cl, if hover(HitId::ShelfClr, 0) { WHITE } else { GRAY });
     add_hit(HitId::ShelfClr, cl, 0);
     let tw = 64.0;
     let n = st.shelf.len();
@@ -8048,7 +8032,7 @@ unsafe fn draw_medio_stats(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, b
     let st = s();
     let f = fonts();
     let (l, r, gap) = (b.left + 16.0, b.right - 16.0, 10.0);
-    text(dc, br, &tr("Sistema"), &fonte_painel(14.0, DWRITE_FONT_WEIGHT_BOLD), rf(l + 4.0, b.top + 18.0, b.right - 60.0, b.top + 38.0), WHITE);
+    text(dc, br, tr_ref("Sistema"), &fonte_painel(14.0, DWRITE_FONT_WEIGHT_BOLD), rf(l + 4.0, b.top + 18.0, b.right - 60.0, b.top + 38.0), WHITE);
     let cw = (r - l - 2.0 * gap) / 3.0;
     let net_max = st.st.net.iter().fold(50e3f32, |a, v| a.max(*v)) * 1.1;
     let cs = [
@@ -8320,7 +8304,7 @@ unsafe fn draw_content(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, m: Mo
                 }
                 Hud::Copy => {
                     sym(dc, br, if st.copy_files { "folder.fill" } else { "checkmark" }, rf(wing_l + 2.0, cy - 6.0, wing_l + 16.0, cy + 6.0), GREEN);
-                    text(dc, br, &tr("Copiado"), &f.wing_r, rf(rr - 120.0, cy - 8.0, rr, cy + 8.0), WHITE);
+                    text(dc, br, tr_ref("Copiado"), &f.wing_r, rf(rr - 120.0, cy - 8.0, rr, cy + 8.0), WHITE);
                 }
                 Hud::Aviso => {
                     sym(dc, br, "checkmark", rf(wing_l + 2.0, cy - 6.0, wing_l + 16.0, cy + 6.0), GREEN);
@@ -9255,7 +9239,7 @@ fn click_hit(h: Hit, p: Ponto) {
 }
 fn ola() {
     let st = s();
-    if !st.on || shell::setting("ilha_ola", "1") == "0" || unsafe { GlobalFindAtomW(w!("WacOS.IlhaOla")) } != 0 {
+    if !st.on || shell::setting_is("ilha_ola", "1", "0") || unsafe { GlobalFindAtomW(w!("WacOS.IlhaOla")) } != 0 {
         return;
     }
     if st.full || st.peek_on || st.hud_on || st.mode == Mode::Open || st.hover_in {
@@ -9549,7 +9533,7 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, wp: WPARAM, l: LPARAM) -> LRESU
         }
         WM_IL_BOTAO => {
             // gancho do mouse: botão esquerdo apertado (w = 1) ou solto (w = 0)
-            if wp.0 != 0 && (!st.on || st.style == Style::Aviso) && !st.faixa.0.is_null() && shell::setting("ilha_arrastar", "1") != "0" {
+            if wp.0 != 0 && (!st.on || st.style == Style::Aviso) && !st.faixa.0.is_null() && !shell::setting_is("ilha_arrastar", "1", "0") {
                 st.botao_em = POINT { x: get_x_lparam(l), y: get_y_lparam(l) };
                 SetTimer(h, TM_ARRASTO, 150, None);
             } else if wp.0 == 0 {
@@ -10450,7 +10434,7 @@ pub fn create(hi: HINSTANCE) -> bool {
             apps::ours().push(st.faixa);
         }
     }
-    vidro().on = shell::setting("ilha_vidro", "0") == "1";
+    vidro().on = shell::setting_is("ilha_vidro", "0", "1");
     if vidro().on {
         vidro_cria(hi);
     }
@@ -10465,22 +10449,22 @@ pub fn reload() {
         return;
     }
     let was = st.on;
-    st.on = shell::setting("ilha", "0") == "1" && !crate::liquid::system1_ajuste(); // System 1: sem a Ilha (nada moderno)
-    vidro().on = shell::setting("ilha_vidro", "0") == "1"; // issue #468
+    st.on = shell::setting_is("ilha", "0", "1") && !crate::liquid::system1_ajuste(); // System 1: sem a Ilha (nada moderno)
+    vidro().on = shell::setting_is("ilha_vidro", "0", "1"); // issue #468
     if vidro().on {
         if let Ok(hi) = unsafe { comum::windows::Win32::System::LibraryLoader::GetModuleHandleW(None) } {
             vidro_cria(hi.into());
         }
     }
     vidro_segue();
-    st.letra_on = shell::setting("ilha_letra", "0") == "1"; // desligada até a pessoa pedir (a busca usa a internet)
+    st.letra_on = shell::setting_is("ilha_letra", "0", "1"); // desligada até a pessoa pedir (a busca usa a internet)
     LETRA_ATIVA.store(st.letra_on && st.m.has, Ordering::Relaxed);
     {
         // a IA (desligada por padrão; precisa de um serviço escolhido em Apple Intelligence e Siri)
         let a = ia();
-        a.on = shell::setting("ilha_ia", "0") == "1";
-        a.voz = shell::setting("ilha_ia_voz", "1") != "0";
-        a.palavra = shell::setting("ilha_ia_palavra", "0") == "1";
+        a.on = shell::setting_is("ilha_ia", "0", "1");
+        a.voz = !shell::setting_is("ilha_ia_voz", "1", "0");
+        a.palavra = shell::setting_is("ilha_ia_palavra", "0", "1");
         // o nome que a pessoa escolheu para chamar a IA (Ajustes: "Nome do assistente"); padrão "Hey Siri"
         a.nome = shell::setting("ilha_ia_nome", "Hey Siri");
         if !(2..=40).contains(&a.nome.chars().count()) {
@@ -10488,7 +10472,7 @@ pub fn reload() {
         }
         a.motor = shell::setting("ilha_ia_motor", "windows");
         a.voz_nome = if a.motor == "windows" { shell::setting("ilha_ia_voz_nome", "") } else { shell::setting(&format!("ilha_ia_voz_{}", a.motor), "") };
-        a.mascote = shell::setting("ilha_mascote", "0") == "1";
+        a.mascote = shell::setting_is("ilha_mascote", "0", "1");
         let indice = |k: &str, v: &[&str]| {
             let x = shell::setting(k, v[0]);
             v.iter().position(|y| *y == x).unwrap_or(0)
@@ -10505,7 +10489,7 @@ pub fn reload() {
         if !a.medio {
             a.medio_menu = false;
         }
-        CAPA_BUSCA.store(shell::setting("ilha_capa_busca", "1") != "0", Ordering::Relaxed);
+        CAPA_BUSCA.store(!shell::setting_is("ilha_capa_busca", "1", "0"), Ordering::Relaxed);
         crate::isla_bridge::probe();
     }
     if st.foto.is_none() {
@@ -10538,22 +10522,22 @@ pub fn reload() {
         "notificacao" => Style::Aviso,
         _ => Style::Notch,
     };
-    st.notes_on = shell::setting("ilha_notificacoes", "1") != "0";
-    st.vol_on = shell::setting("ilha_volume", "1") != "0";
-    st.copy_on = shell::setting("ilha_copiado", "1") != "0";
-    st.hover_open = shell::setting("ilha_passar", "1") != "0";
+    st.notes_on = !shell::setting_is("ilha_notificacoes", "1", "0");
+    st.vol_on = !shell::setting_is("ilha_volume", "1", "0");
+    st.copy_on = !shell::setting_is("ilha_copiado", "1", "0");
+    st.hover_open = !shell::setting_is("ilha_passar", "1", "0");
     // a posição e o "aparecer com a barra oculta" (Discord, 04/12/2026); ver DESVIO_Y e NO_TOPO
-    NO_TOPO.store(shell::setting("ilha_no_topo", "0") == "1" && shell::setting("barra_ocultar", "0") == "1", Ordering::Relaxed);
+    NO_TOPO.store(shell::setting_is("ilha_no_topo", "0", "1") && shell::setting_is("barra_ocultar", "0", "1"), Ordering::Relaxed);
     let dy = shell::setting("ilha_desvio_y", "0").trim().parse::<f32>().unwrap_or(0.0).clamp(0.0, 200.0).round() as i32;
     DESVIO_Y.store(dy, Ordering::Relaxed);
     // Discord, rodada 2 (05/12/2026): tamanho, contorno, monitor e a bolinha sem a escuta do WacOS; ver ESCALA, CONTORNO,
     // TODOS e PRIV_SEM_WACOS. Lidos aqui (o Setting tem cache) e guardados em atômicos para o desenho
     let pct = shell::setting("ilha_escala", "100").trim().parse::<f32>().unwrap_or(100.0).clamp(70.0, 150.0).round() as i32;
     ESCALA.store(pct, Ordering::Relaxed);
-    CONTORNO.store(shell::setting("ilha_contorno", "0") == "1", Ordering::Relaxed);
+    CONTORNO.store(shell::setting_is("ilha_contorno", "0", "1"), Ordering::Relaxed);
     TODOS.store(shell::setting("ilha_monitor", "principal") == "todos", Ordering::Relaxed);
-    PRIV_SEM_WACOS.store(shell::setting("privacidade_sem_wacos", "0") == "1", Ordering::Relaxed);
-    st.claude_on = shell::setting("ilha_claude", "0") == "1";
+    PRIV_SEM_WACOS.store(shell::setting_is("privacidade_sem_wacos", "0", "1"), Ordering::Relaxed);
+    st.claude_on = shell::setting_is("ilha_claude", "0", "1");
     claude_liga();
     let th = theme_now();
     if th != st.theme || st.fonts.is_none() {

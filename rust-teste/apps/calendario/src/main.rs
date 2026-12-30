@@ -447,7 +447,7 @@ fn toolbar(sz: (f32, f32), dark: bool, text_c: Cor, gray: Cor) {
     let today = rf(sz.0 - 120.0 - rd, 18.0, sz.0 - 50.0 - rd, 44.0);
     let next = rf(sz.0 - 48.0 - rd, 18.0, sz.0 - 20.0 - rd, 44.0);
     fill(today, if dark { rgb(58, 58, 60, 1.0) } else { rgb(232, 232, 237, 1.0) }, 7.0);
-    text(&tr("Hoje"), tf("btn"), today, text_c);
+    text(tr_ref("Hoje"), tf("btn"), today, text_c);
     text("‹", tf("month"), prev, text_c);
     text("›", tf("month"), next, text_c);
     hit(3, -1, 0, prev);
@@ -829,7 +829,7 @@ fn paint_golden() {
         }
         hit(5, 0, 0, b1);
         bar_button(grp);
-        text(&tr("Calendários"), tf("secg"), rf(20.0, 58.0, side_w - 14.0, 78.0), gray);
+        text(tr_ref("Calendários"), tf("secg"), rf(20.0, 58.0, side_w - 14.0, 78.0), gray);
         let (list_top, footer) = sidebar_list_bounds(sz.height, true);
         a().calendar_scroll = a().calendar_scroll.min(sidebar_scroll_max(sz.height, true));
         let mut y = list_top - a().calendar_scroll;
@@ -907,7 +907,7 @@ fn paint_golden() {
     fill(pv, pill, 12.0);
     fill(td, pill, 12.0);
     fill(nx, pill, 12.0);
-    text(&tr("Hoje"), tf("seg"), td, text_c);
+    text(tr_ref("Hoje"), tf("seg"), td, text_c);
     let cy = 81.0;
     let (px, nxx) = ((pv.left + pv.right) / 2.0, (nx.left + nx.right) / 2.0);
     app2d::polyline(&[pt(px + 2.0, cy - 5.0), pt(px - 3.0, cy), pt(px + 2.0, cy + 5.0)], text_c, 1.6, false);
@@ -949,7 +949,7 @@ fn paint() {
     if a().side {
         fill(rf(0.0, tb, side_w, sz.height), sidebar_color(), 0.0);
         fill(rf(side_w - 1.0, tb, side_w, sz.height), if dark { rgb(0, 0, 0, 0.5) } else { rgb(0, 0, 0, 0.08) }, 0.0);
-        text(&tr("Calendários"), tf("ev"), rf(14.0, tb + 10.0, side_w - 14.0, tb + 30.0), gray);
+        text(tr_ref("Calendários"), tf("ev"), rf(14.0, tb + 10.0, side_w - 14.0, tb + 30.0), gray);
         let (list_top, footer) = sidebar_list_bounds(sz.height, false);
         a().calendar_scroll = a().calendar_scroll.min(sidebar_scroll_max(sz.height, false));
         let mut y = list_top - a().calendar_scroll;

@@ -634,7 +634,7 @@ unsafe extern "system" fn veil_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
     DefWindowProcW(h, m, w, l)
 }
 fn veil_enabled() -> bool {
-    shell::setting("central_veu", "0") == "1" && !liquid::leopard() && !backdrop::current().reduce && !backdrop::sem_transparencia()
+    shell::setting_is("central_veu", "0", "1") && !liquid::leopard() && !backdrop::current().reduce && !backdrop::sem_transparencia()
 }
 fn veil_create(hi: HINSTANCE) {
     let v = VEIL.get();
@@ -826,7 +826,7 @@ fn localsend() -> Option<String> {
 /// Só o registro não bastava: o Windows não percebe a mudança dele até reiniciar, e o som das notificações continuava
 fn aplica_foco(on: bool) {
     // quem liga ou desliga por qualquer caminho cancela o "Por 1 hora" anterior; o menu do Foco grava a hora nova depois
-    if !shell::foto() && shell::setting("foco_ate", "0") != "0" {
+    if !shell::foto() && !shell::setting_is("foco_ate", "0", "0") {
         shell::set_setting("foco_ate", "0");
     }
     reg_set_dw(PUSH, "ToastEnabled", if on { 0 } else { 1 });
@@ -1164,7 +1164,7 @@ static MONS: Mutex<Vec<MonBri>> = Mutex::new(Vec::new());
 static MONS_LENDO: AtomicBool = AtomicBool::new(false);
 static DRAG_MON: AtomicI32 = AtomicI32::new(-1);
 fn por_monitor() -> bool {
-    shell::setting("cc_brilho_por_monitor", "0") == "1"
+    shell::setting_is("cc_brilho_por_monitor", "0", "1")
 }
 fn mons() -> Vec<MonBri> {
     MONS.lock().unwrap().clone()
@@ -1648,7 +1648,7 @@ fn colors() -> Pal {
 }
 unsafe fn text(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, s: &str, r: RectF, tf: &IDWriteTextFormat, cl: Cor) {
     br.SetColor(&cl);
-    dc.DrawText(&w(s), tf, &r, br, D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+    comum::texto::desenhar(dc, crate::ui::dw(), s, tf, r, br, D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }
 pub(crate) unsafe fn sym(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, name: &str, fb: u16, r: RectF, cl: Cor) {
     sym_peso(dc, br, name, fb, r, cl, 0.0);
@@ -2295,7 +2295,7 @@ unsafe fn paint_sequoia(dc: &ID2D1DeviceContext, _wpx: i32) {
     let focus = rf(x2, M, PW - M, M + 65.0);
     tile(dc, &br, &p, focus);
     circle(dc, &br, &p, pt(focus.left + 26.0, (focus.top + focus.bottom) / 2.0), 15.0, st.focus, "moon.fill", 0xE708, col(0.37, 0.36, 0.90, 1.0));
-    text(dc, &br, &tr("Foco"), rf(focus.left + 48.0, focus.top, focus.right - 6.0, focus.bottom), &tf_bold, p.text);
+    text(dc, &br, tr_ref("Foco"), rf(focus.left + 48.0, focus.top, focus.right - 6.0, focus.bottom), &tf_bold, p.text);
     hit(HitId::Focus, focus);
     // Organizador Visual e Espelhar Tela
     let sw = (COL - G) / 2.0;
@@ -2323,7 +2323,7 @@ unsafe fn paint_sequoia(dc: &ID2D1DeviceContext, _wpx: i32) {
     let mut y = M + CONN_H + G;
     let disp = rf(M, y, PW - M, y + BLOCK);
     tile(dc, &br, &p, disp);
-    text(dc, &br, &tr("Tela"), rf(disp.left + 12.0, disp.top + 6.0, disp.right - 12.0, disp.top + 26.0), &tf_bold, p.text);
+    text(dc, &br, tr_ref("Tela"), rf(disp.left + 12.0, disp.top + 6.0, disp.right - 12.0, disp.top + 26.0), &tf_bold, p.text);
     hit(HitId::Display, rf(disp.left, disp.top, disp.right, disp.top + 28.0));
     let bt = rf(disp.left + 12.0, disp.top + 32.0, disp.right - 12.0, disp.top + 54.0);
     slider(dc, &br, &p, bt, if st.bright >= 0.0 { st.bright } else { 1.0 }, if leo { "sun.max" } else { "sun.max.fill" }, 0xE706);
@@ -2334,7 +2334,7 @@ unsafe fn paint_sequoia(dc: &ID2D1DeviceContext, _wpx: i32) {
     y += BLOCK + G;
     let snd = rf(M, y, PW - M, y + BLOCK);
     tile(dc, &br, &p, snd);
-    text(dc, &br, &tr("Som"), rf(snd.left + 12.0, snd.top + 6.0, snd.right - 12.0, snd.top + 26.0), &tf_bold, p.text);
+    text(dc, &br, tr_ref("Som"), rf(snd.left + 12.0, snd.top + 6.0, snd.right - 12.0, snd.top + 26.0), &tf_bold, p.text);
     hit(HitId::Sound, rf(snd.left, snd.top, snd.right - 50.0, snd.top + 28.0));
     let vt = rf(snd.left + 12.0, snd.top + 32.0, snd.right - 50.0, snd.top + 54.0);
     slider(dc, &br, &p, vt, if st.mute { 0.0 } else { st.volume }, if !leo { "speaker.wave.3.fill" } else if st.mute || st.volume == 0.0 { "speaker.fill" } else { "speaker.wave.2.fill" }, 0xE767);
@@ -2501,16 +2501,7 @@ fn esp_fmt_aviso() -> (IDWriteTextFormat, IDWriteTextFormat) {
 }
 /// a altura de `s` quebrando linha na largura `larg`
 fn esp_alt_texto(tf: &IDWriteTextFormat, s: &str, larg: f32) -> f32 {
-    unsafe {
-        match ui::dw().CreateTextLayout(&w(s), tf, larg.max(1.0), 1000.0) {
-            Ok(tl) => {
-                let mut m = DWRITE_TEXT_METRICS::default();
-                let _ = tl.GetMetrics(&mut m);
-                m.height.ceil()
-            }
-            Err(_) => 16.0,
-        }
-    }
+    comum::texto::medidas(ui::dw(), tf, s, larg.max(1.0), 1000.0).map_or(16.0, |m| m.height.ceil())
 }
 /// a largura do texto do aviso (o módulo menos as margens e o círculo)
 fn esp_larg_aviso() -> f32 {
@@ -2609,10 +2600,10 @@ unsafe fn esp_conteudo(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, full:
         if v.telas.is_empty() && usavel {
             let cy = y + DET_ROW / 2.0;
             if v.enumerou {
-                text(dc, br, &tr("Nenhum dispositivo encontrado"), rf(l_, y, r_, y + DET_ROW), tf_row, tinta.t2);
+                text(dc, br, tr_ref("Nenhum dispositivo encontrado"), rf(l_, y, r_, y + DET_ROW), tf_row, tinta.t2);
             } else {
                 esp_cata_vento(dc, br, pt(l_ + 13.0, cy), 7.0, tinta.t2, fase);
-                text(dc, br, &tr("Procurando…"), rf(l_ + 34.0, y, r_, y + DET_ROW), tf_row, tinta.t2);
+                text(dc, br, tr_ref("Procurando…"), rf(l_ + 34.0, y, r_, y + DET_ROW), tf_row, tinta.t2);
             }
             y += DET_ROW;
         }
@@ -2643,7 +2634,7 @@ unsafe fn esp_conteudo(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, full:
     br.SetColor(&tinta.linha);
     dc.FillRectangle(&rf(l_, y + 5.0, r_, y + 5.0 + 1.0 / k), br);
     y += DET_SEP;
-    text(dc, br, &tr("Organização"), rf(l_, y, r_, y + DET_HEAD), tf_small, tinta.t2);
+    text(dc, br, tr_ref("Organização"), rf(l_, y, r_, y + DET_HEAD), tf_small, tinta.t2);
     y += DET_HEAD;
     for (m, nome) in ESP_MODOS {
         let ok = v.dois || m == 0;
@@ -2699,13 +2690,13 @@ unsafe fn esp_painel_sequoia(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush,
         EspTinta { t: p.text, t2: p.text2, off: p.off, azul, linha: if leo { col(0.0, 0.0, 0.0, 0.16) } else { p.tile_line }, branco: col(1.0, 1.0, 1.0, 1.0), s1: false }
     };
     let (l_, r_) = (full.left + 14.0, full.right - 14.0);
-    text(dc, br, &tr("Espelhamento de Tela"), rf(l_, full.top + 10.0, r_, full.top + 34.0), tf_bold, tinta.t);
+    text(dc, br, tr_ref("Espelhamento de Tela"), rf(l_, full.top + 10.0, r_, full.top + 34.0), tf_bold, tinta.t);
     let tf_row = if leo { leo_fmt(12.0, false, false) } else { ui::fmt(13.0, DWRITE_FONT_WEIGHT_NORMAL) };
     let mut y = esp_conteudo(dc, br, full, l_, r_, full.top + DET_TOP, sc(), &tinta, &tf_row, tf_small);
     br.SetColor(&tinta.linha);
     dc.FillRectangle(&rf(l_, y + 5.0, r_, y + 5.0 + 1.0 / sc()), br);
     y += DET_SEP;
-    text(dc, br, &tr("Ajustes de Tela…"), rf(l_, y, r_, y + DET_LINK), &tf_row, tinta.t);
+    text(dc, br, tr_ref("Ajustes de Tela…"), rf(l_, y, r_, y + DET_LINK), &tf_row, tinta.t);
     c().hits.push(Hit { id: HitId::DetSet, r: rf(full.left + 4.0, y, full.right - 4.0, y + DET_LINK), arg: -1 });
     dc.PopLayer();
     dc.SetTransform(&base);
@@ -3764,7 +3755,7 @@ unsafe fn paint_tahoe_on(dc: &ID2D1DeviceContext, k: f32, w_: f32, fade: f32, pi
                     head(&tr("Rede Conhecida"), &mut y);
                     row(&st.ssid, "wifi", 0xE701, true, blue, -1, true, &mut y);
                 }
-                text(dc, &br, &tr("Outras Redes"), rf(l_, y, r_, y + 22.0), &tf_bold, wt2());
+                text(dc, &br, tr_ref("Outras Redes"), rf(l_, y, r_, y + 22.0), &tf_bold, wt2());
                 y += 22.0;
                 if nets.is_empty() {
                     text(dc, &br, &tr(if loading { "Procurando…" } else { "Nenhuma rede encontrada" }), rf(l_, y, r_, y + DET_ROW), &tf_row, wt2());
@@ -4071,11 +4062,11 @@ fn gal_paint() {
         dc.PopAxisAlignedClip();
         br.SetColor(&if dark { col(1.0, 1.0, 1.0, 0.10) } else { col(0.0, 0.0, 0.0, 0.08) });
         dc.FillRectangle(&rf(SW_ + 8.0, GH - FOOT, GW - 8.0, GH - FOOT + 1.0), &br);
-        text(&dc, &br, &tr("Clique ou arraste um controle para a Central de Controle."), rf(SW_ + 22.0, GH - FOOT, GW - 90.0, GH - 4.0), &tf_foot, tx2);
+        text(&dc, &br, tr_ref("Clique ou arraste um controle para a Central de Controle."), rf(SW_ + 22.0, GH - FOOT, GW - 90.0, GH - 4.0), &tf_foot, tx2);
         let ok = rf(GW - 78.0, GH - FOOT + 10.0, GW - 18.0, GH - 12.0);
         br.SetColor(&ui::destaque_ou(col(0.04, 0.52, 1.0, 1.0)));
         dc.FillRoundedRectangle(&comum::rr(ok, 13.0, 13.0), &br);
-        text(&dc, &br, &tr("OK"), ok, &tf_btn, col(1.0, 1.0, 1.0, 1.0));
+        text(&dc, &br, tr_ref("OK"), ok, &tf_btn, col(1.0, 1.0, 1.0, 1.0));
         g.hits.push((2, 0, ok));
         liquid::rim0(&rt, rf(0.0, 0.0, GW, GH), 24.0, dark);
     }
@@ -4573,7 +4564,7 @@ fn close() {
     unsafe {
         let _ = KillTimer(cs.wnd, T_POLL);
     }
-    if shell::setting("animar_paineis", "1") != "1" {
+    if !shell::setting_is("animar_paineis", "1", "1") {
         hide_now();
         return;
     }

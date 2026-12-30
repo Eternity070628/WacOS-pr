@@ -356,7 +356,7 @@ fn tray_id(t: &TrayIcon) -> String {
     format!("@{p}")
 }
 pub fn is_shown(t: &TrayIcon) -> bool {
-    if shell::setting("barra_icones_todos", "0") == "1" {
+    if shell::setting_is("barra_icones_todos", "0", "1") {
         return true; // Central de Controle: "Sempre na barra de menus"
     }
     let k = tray_key(t).to_lowercase();
@@ -702,7 +702,7 @@ impl BatteryStatus {
             percent,
             charging: power == "charging",
             plugged: power == "charging" || power == "plugged",
-            energy_saver: shell::setting("photo_battery_saver", "0") == "1",
+            energy_saver: shell::setting_is("photo_battery_saver", "0", "1"),
         }
     }
 }
@@ -1238,7 +1238,7 @@ fn refresh_status() {
         return;
     }
     // PR #178: a bateria dos dispositivos Bluetooth escolhidos para a barra
-    if shell::setting("barra_bluetooth", "0") == "1" || !shell::setting("barra_baterias_bt", "").is_empty() {
+    if shell::setting_is("barra_bluetooth", "0", "1") || !shell::setting("barra_baterias_bt", "").is_empty() {
         central::refresh_bluetooth_batteries();
     }
     if !shell::foto() {
@@ -1368,8 +1368,8 @@ fn clock_text() -> String {
             return format!("{dd} {}", from_w(&tm));
         }
         // relogio_segundos (issue #38), relogio_formato (issue #43)
-        let hm = shell::hora(&st, shell::setting("relogio_segundos", "0") == "1", true);
-        if shell::setting("relogio_curto", "0") == "1" {
+        let hm = shell::hora(&st, shell::setting_is("relogio_segundos", "0", "1"), true);
+        if shell::setting_is("relogio_curto", "0", "1") {
             hm
         } else if idioma::en() {
             format!("{d} {m} {}  {hm}", st.wDay) // Tue Nov 10
@@ -1489,7 +1489,7 @@ fn bar_background() -> bool {
     if embaixo() || backdrop::liquid() {
         return false;
     }
-    shell::setting("barra_fundo", "1") != "0"
+    !shell::setting_is("barra_fundo", "1", "0")
 }
 fn bar_glass(bar: HWND) {
     if bar.0.is_null() {
@@ -1499,7 +1499,7 @@ fn bar_glass(bar: HWND) {
         ui::acrylic(bar, 0xFFFF_FFFF); // System 1: branco opaco, sem desfoque nenhum aparecendo
         return;
     }
-    let leo_clear = liquid::leopard() && shell::setting("barra_translucida", "1") == "1";
+    let leo_clear = liquid::leopard() && shell::setting_is("barra_translucida", "1", "1");
     if liquid::leopard() && !leo_clear {
         ui::acrylic(bar, 0xFFE6_E6E6);
         return;
@@ -1856,10 +1856,10 @@ fn ia_rotulo() -> Option<(String, Option<f64>, bool)> {
     let nomeado = |nome: &str, v: f64| if estilo == "nomes" { format!("{} {}", tr(nome), pct(v)) } else { pct(v) };
     let t = if q5.is_some() || qs.is_some() {
         let mut partes = Vec::new();
-        if let Some(v) = q5.filter(|_| shell::setting("barra_ia_5h", "1") == "1") {
+        if let Some(v) = q5.filter(|_| shell::setting_is("barra_ia_5h", "1", "1")) {
             partes.push(nomeado("5 h", v));
         }
-        if let Some(v) = qs.filter(|_| shell::setting("barra_ia_semana", "1") == "1") {
+        if let Some(v) = qs.filter(|_| shell::setting_is("barra_ia_semana", "1", "1")) {
             partes.push(nomeado("Semana", v));
         }
         partes.join(" · ")
@@ -1887,10 +1887,10 @@ fn ia_itens() -> Option<(Vec<IaItem>, bool)> {
     let taxa = r.taxa5();
     let hoje: u64 = r.provedores().map(|p| p.hoje).sum();
     let mut itens = Vec::new();
-    if let Some(v) = q5.filter(|_| shell::setting("barra_ia_5h", "1") == "1") {
+    if let Some(v) = q5.filter(|_| shell::setting_is("barra_ia_5h", "1", "1")) {
         itens.push(IaItem { sigla: "5h", titulo: tr("5 h"), pct: Some(v), valor: pct(v) });
     }
-    if let Some(v) = qs.filter(|_| shell::setting("barra_ia_semana", "1") == "1") {
+    if let Some(v) = qs.filter(|_| shell::setting_is("barra_ia_semana", "1", "1")) {
         itens.push(IaItem { sigla: "wk", titulo: tr("Semana"), pct: Some(v), valor: pct(v) });
     }
     if itens.is_empty() {
@@ -2043,7 +2043,7 @@ unsafe fn render_on(rt: &ID2D1RenderTarget, bar: HWND, wd: f32, hd: f32, sc: f32
     if leo {
         // Leopard: a barra translúcida do 10.5 — 248 no alto -> 214 embaixo, o fio de luz e a linha escura embaixo
         let px = 1.0 / sc;
-        let op = if shell::setting("barra_translucida", "1") == "1" { 1.0 } else { 1.12 };
+        let op = if shell::setting_is("barra_translucida", "1", "1") { 1.0 } else { 1.12 };
         let (a0, a1) = if op > 1.0 { (1.0, 1.0) } else { (0.74, 0.70) };
         if let Some(lb) = gradient(rt, &[(0.0, col(248.0 / 255.0, 248.0 / 255.0, 248.0 / 255.0, a0)), (1.0, col(214.0 / 255.0, 214.0 / 255.0, 214.0 / 255.0, a1))], pt(0.0, 0.0), pt(0.0, hh)) {
             rt.FillRectangle(&rf(0.0, 0.0, ww, hh), &lb);
@@ -2226,7 +2226,7 @@ unsafe fn render_on(rt: &ID2D1RenderTarget, bar: HWND, wd: f32, hd: f32, sc: f32
         }
     };
     // Leopard (captura do 10.5): a lupa do Spotlight é o último item, na ponta direita
-    if leo && shell::setting("barra_spotlight", "1") == "1" {
+    if leo && shell::setting_is("barra_spotlight", "1", "1") {
         let bx = slot(15.0, Kind::Spot, 0, &mut r);
         if !sym("magnifyingglass", bx, 15.0) {
             glyph(0xE721, bx);
@@ -2261,7 +2261,7 @@ unsafe fn render_on(rt: &ID2D1RenderTarget, bar: HWND, wd: f32, hd: f32, sc: f32
     }
     // #342: a letra da música à esquerda do relógio (a linha que está tocando, cortada se for longa). Sem faixa ou sem
     // letra nada ocupa o lugar; barra_letra=0 tira
-    if shell::setting("barra_letra", "1") != "0" {
+    if !shell::setting_is("barra_letra", "1", "0") {
         let mut t = ilha::letra_texto();
         if !t.is_empty() {
             const MAX_W: f32 = 260.0;
@@ -2278,7 +2278,7 @@ unsafe fn render_on(rt: &ID2D1RenderTarget, bar: HWND, wd: f32, hd: f32, sc: f32
         }
     }
     // microfone/câmera em uso (issue #8): a bolinha laranja (microfone) ou verde (câmera) no vão antes da data/hora
-    if shell::setting("barra_privacidade", "1") != "0" {
+    if !shell::setting_is("barra_privacidade", "1", "0") {
         let pv = ilha::privacidade();
         if pv != 0 {
             let antes = br.GetColor();
@@ -2289,7 +2289,7 @@ unsafe fn render_on(rt: &ID2D1RenderTarget, bar: HWND, wd: f32, hd: f32, sc: f32
     }
     // a Siri entre o relógio e a Central de Controle (só com um serviço escolhido; barra_siri=0 tira)
     // movida com Command (Ctrl) + arrastar, ela passa para a fila dos itens que mudam de lugar, à esquerda da Central
-    if siri::pronta() && shell::setting("barra_siri", "1") != "0" && !ordem().contains(&"barra_siri") {
+    if siri::pronta() && !shell::setting_is("barra_siri", "1", "0") && !ordem().contains(&"barra_siri") {
         let bx = slot(larg_sym("apple.intelligence", 14.5, 16.0), Kind::Siri, 0, &mut r);
         if !sym("apple.intelligence", bx, if tema_seq() { 14.5 } else { 16.0 }) {
             rt.DrawEllipse(&ell(pt((bx.left + bx.right) / 2.0, hh / 2.0), 6.5, 6.5), &br, 1.6, None);
@@ -2304,7 +2304,7 @@ unsafe fn render_on(rt: &ID2D1RenderTarget, bar: HWND, wd: f32, hd: f32, sc: f32
     let st = s().st.clone();
     // PR #178: o Bluetooth e a bateria dos dispositivos escolhidos (menu do Bluetooth > "Mostrar na barra de menus");
     // com baterias o grupo fica logo depois da fonte de entrada; sem elas, o símbolo fica no lugar de antes
-    let show_bt = st.bt && shell::setting("barra_bluetooth", "0") == "1";
+    let show_bt = st.bt && shell::setting_is("barra_bluetooth", "0", "1");
     struct Bateria {
         simbolo: Option<&'static str>,
         reserva: u16,
@@ -2481,14 +2481,14 @@ unsafe fn render_on(rt: &ID2D1RenderTarget, bar: HWND, wd: f32, hd: f32, sc: f32
     let principal = bar == s().bar;
     let vao = if principal { VAO.get().clone() } else { Vao::default() };
     let visivel = |k: &str| match k {
-        "barra_wifi" => shell::setting("barra_wifi", "1") == "1",
-        "barra_bateria" => st.battery.is_some() && shell::setting("barra_bateria", "1") == "1",
-        "barra_som" => st.sound && shell::setting("barra_som", "0") == "1",
+        "barra_wifi" => shell::setting_is("barra_wifi", "1", "1"),
+        "barra_bateria" => st.battery.is_some() && shell::setting_is("barra_bateria", "1", "1"),
+        "barra_som" => st.sound && shell::setting_is("barra_som", "0", "1"),
         "barra_bluetooth" => show_bt || !baterias.is_empty(),
-        "barra_teclado" => shell::setting("barra_teclado", "1") == "1",
-        "barra_teclado_toque" => shell::setting("barra_teclado_toque", "0") == "1",
-        "barra_spotlight" => !leo && shell::setting("barra_spotlight", "1") == "1",
-        "barra_siri" => siri::pronta() && shell::setting("barra_siri", "1") != "0",
+        "barra_teclado" => shell::setting_is("barra_teclado", "1", "1"),
+        "barra_teclado_toque" => shell::setting_is("barra_teclado_toque", "0", "1"),
+        "barra_spotlight" => !leo && shell::setting_is("barra_spotlight", "1", "1"),
+        "barra_siri" => siri::pronta() && !shell::setting_is("barra_siri", "1", "0"),
         "barra_ia" => ia_visivel(),
         // como no Mac: sempre, só com o Foco ligado ("ativo") ou nunca
         "barra_foco" => match shell::setting("barra_foco", "1").as_str() {
@@ -2621,7 +2621,7 @@ unsafe fn render_on(rt: &ID2D1RenderTarget, bar: HWND, wd: f32, hd: f32, sc: f32
         let tf_rede = ui::format(9.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, false, DWRITE_TEXT_ALIGNMENT_CENTER);
         let mut ligados: Vec<(f32, Option<(&str, i32)>)> = usos.iter().filter(|u| shell::setting(u.0, "0") == "1").map(|u| (30.0f32, Some((u.1, u.2)))).collect();
         // rede: uma célula com a entrada (↓) em cima e a saída (↑) embaixo
-        if shell::setting("barra_rede", "0") == "1" {
+        if shell::setting_is("barra_rede", "0", "1") {
             ligados.push((ui::text_width(&tf_rede, "↓ 999.9M") + 2.0, None));
         }
         if !ligados.is_empty() {
@@ -2648,7 +2648,7 @@ unsafe fn render_on(rt: &ID2D1RenderTarget, bar: HWND, wd: f32, hd: f32, sc: f32
     // Clima na barra (pedido do Discord; barra_clima, desligado por padrão): o símbolo do tempo e a temperatura de agora,
     // como o item do Tempo no macOS. Os dados são os do widget Tempo (Open-Meteo, já buscados a cada 15 min); sem
     // dados ainda, o item não aparece
-    if shell::setting("barra_clima", "0") == "1" {
+    if shell::setting_is("barra_clima", "0", "1") {
         if let Some((temp, code, day, _, _, _)) = crate::widgets::clima_agora() {
             let t = format!("{temp:.0}°");
             let tw = ui::text_width(&tf_n, &t);
@@ -2706,7 +2706,7 @@ unsafe fn render_on(rt: &ID2D1RenderTarget, bar: HWND, wd: f32, hd: f32, sc: f32
     }
     s().overflow = false;
     // setinha dos ícones guardados: não existe no Mac, desligada por padrão (barra_seta=1 liga)
-    if any_hidden && shell::setting("barra_seta", "0") == "1" {
+    if any_hidden && shell::setting_is("barra_seta", "0", "1") {
         let bx = slot(8.0, Kind::More, 0, &mut r);
         if !sym("chevron.left", bx, 12.0) {
             let (cx, cy) = ((bx.left + bx.right) / 2.0, hh / 2.0);
@@ -2965,7 +2965,7 @@ fn open(what: &str, args: &str) {
 /// a App Store do WacOS, quando o ajuste appstore_padrao manda usá-la no lugar da Microsoft Store
 fn app_store() -> Option<String> {
     let a = std::path::Path::new(&shell::dir()).join(comum::nomes::EXE_APPSTORE);
-    (shell::setting("appstore_padrao", "0") == "1" && a.exists()).then(|| a.to_string_lossy().into_owned())
+    (shell::setting_is("appstore_padrao", "0", "1") && a.exists()).then(|| a.to_string_lossy().into_owned())
 }
 fn open_finder(args: &str) {
     if let Some(a) = apps::list().iter().find(|a| a.finder) {
@@ -3420,7 +3420,7 @@ const TM_REABRE: usize = 0x5EAB;
 static REABRE: AtomicI32 = AtomicI32::new(0);
 /// os ícones da bandeja estão guardados sem a setinha e há algum para listar
 fn guardados_na_central() -> bool {
-    shell::setting("barra_icones_todos", "0") != "1" && shell::setting("barra_seta", "0") != "1" && tray::icons().iter().any(|t| !t.hidden && !t.icon.0.is_null() && !tray::is_privacy(t))
+    !shell::setting_is("barra_icones_todos", "0", "1") && !shell::setting_is("barra_seta", "0", "1") && tray::icons().iter().any(|t| !t.hidden && !t.icon.0.is_null() && !tray::is_privacy(t))
 }
 fn clique(p: Ponto, right: bool) {
     // como no Mac: o canto esquerdo da tela (antes do fundo da maçã) também abre o menu da maçã, em todos os temas
@@ -3782,7 +3782,7 @@ fn render_if_changed() {
     let st = &s().st;
     let mut sig = format!("{}|{}|{}|{}|{:?}", s().app_name, clock_text(), ui::dark() as i32, s().titles.join(""), barra_cor_fixa());
     // A linha possui timer leve próprio; atualiza o cache aqui só quando o texto mudou.
-    let letra = if shell::setting("barra_letra", "1") != "0" { ilha::letra_texto() } else { String::new() };
+    let letra = if !shell::setting_is("barra_letra", "1", "0") { ilha::letra_texto() } else { String::new() };
     sig += &format!("|{letra}");
     *ULTIMA_LETRA.get() = letra;
     sig.push_str(&shell::setting("barra_sigla_teclado", "pais"));
@@ -3815,7 +3815,7 @@ fn sync_timer_letra() {
     if bar.0.is_null() {
         return;
     }
-    let ligado = shell::setting("barra_letra", "1") != "0" && ilha::letra_ativa();
+    let ligado = !shell::setting_is("barra_letra", "1", "0") && ilha::letra_ativa();
     if TM_LETRA_ARMADO.swap(ligado, Ordering::Relaxed) != ligado {
         unsafe {
             if ligado {
@@ -3909,7 +3909,7 @@ fn assenta() {
 }
 // ---- barra de vidro (barra_vidro=1, só no Liquid Glass): uma janela logo atrás de cada barra com o vidro do backdrop
 fn glass_bar_on() -> bool {
-    backdrop::liquid() && !liquid::leopard() && shell::setting("barra_vidro", "0") == "1"
+    backdrop::liquid() && !liquid::leopard() && shell::setting_is("barra_vidro", "0", "1")
 }
 unsafe extern "system" fn vidro_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
     match m {
@@ -4338,7 +4338,7 @@ unsafe extern "system" fn bar_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LR
                 sync_vidro(b);
             }
             crate::anim::lento("barra: sync_vidro", t);
-            if shell::setting("relogio_segundos", "0") == "1" {
+            if shell::setting_is("relogio_segundos", "0", "1") {
                 // com segundos: o tique cai logo depois da virada do segundo
                 let agora = GetLocalTime();
                 SetTimer(h, 1, 1000 - agora.wMilliseconds as u32 + 15, None);
@@ -4508,12 +4508,12 @@ pub fn apply_theme() {
 }
 // ---- tela cheia e ocultar automaticamente
 fn ocultar() -> bool {
-    shell::setting("barra_ocultar", "0") == "1" && !embaixo()
+    shell::setting_is("barra_ocultar", "0", "1") && !embaixo()
 }
 /// modo imersivo (barra_ocultar_maximizada, Discord): a barra some enquanto a janela da frente está maximizada no monitor
 /// e aparece com o ponteiro no topo, como no ocultar automático; a área de trabalho também fica sem a barra, como nele
 fn imersivo() -> bool {
-    shell::setting("barra_ocultar_maximizada", "0") == "1" && !embaixo() && !ocultar()
+    shell::setting_is("barra_ocultar_maximizada", "0", "1") && !embaixo() && !ocultar()
 }
 /// a janela da frente mudou ou mudou de tamanho: maximizada (modo imersivo) esconde a barra do monitor dela
 pub fn set_maximizada(fg: HWND) {
@@ -4552,7 +4552,7 @@ fn revela_agora(on: bool) {
 }
 /// barra de menus desligada (barra_desligada=1, PR #187 / issue #179): nunca aparece e não reserva o topo
 fn desligada() -> bool {
-    shell::setting("barra_desligada", "0") == "1"
+    shell::setting_is("barra_desligada", "0", "1")
 }
 /// a barra foi escondida pelo barra_desligada (barra_volta só devolve nesse caso)
 static DESLIGOU_BARRA: AtomicBool = AtomicBool::new(false);
@@ -4700,7 +4700,7 @@ fn tique_ocultar() {
 }
 /// antes do set_fullscreen, que mostra e esconde as barras
 pub fn set_outras_cheias(cheias: Vec<(HMONITOR, HWND)>) {
-    let pode = shell::setting("barra_tela_cheia", "1") == "1";
+    let pode = shell::setting_is("barra_tela_cheia", "1", "1");
     s().fs_outras = cheias.into_iter().map(|(m, h)| (m, pode && !janela_de_jogo(h))).collect();
 }
 /// app em tela cheia na frente: some (só no monitor dele; None = todos). issue #53: fora de jogos, aparece com o
@@ -4711,7 +4711,7 @@ pub fn set_fullscreen(on: bool, mon: HMONITOR, janela: HWND) {
     }
     let mut rev = false;
     unsafe {
-        if on && !mon.0.is_null() && !bloqueio::active() && shell::setting("barra_tela_cheia", "1") == "1" {
+        if on && !mon.0.is_null() && !bloqueio::active() && shell::setting_is("barra_tela_cheia", "1", "1") {
             // o app em tela cheia, mesmo com o foco em outro monitor (issue #126)
             rev = !janela_de_jogo(if janela.0.is_null() { GetForegroundWindow() } else { janela });
         }
@@ -4760,7 +4760,7 @@ pub fn height_on(mon: HMONITOR) -> i32 {
     (bar_pt() * dx as f32 / 96.0).round() as i32
 }
 fn all_monitors() -> bool {
-    shell::setting("barra_todos_monitores", "1") != "0"
+    !shell::setting_is("barra_todos_monitores", "1", "0")
 }
 /// o que a barra ocupa no topo do monitor (0: secundário sem barra, ocultar, ou barra embaixo)
 pub fn reserved_on(mon: HMONITOR) -> i32 {
@@ -4786,7 +4786,7 @@ pub fn reserved_on(mon: HMONITOR) -> i32 {
 /// barra_embaixo: a barra está na linha do Dock (Dock embaixo no monitor principal, fora do Leopard). Dock largo demais
 /// (sem lugar dos lados): volta para cima até o Dock encolher (issue #29), com 30 pt de folga
 pub fn embaixo() -> bool {
-    if shell::setting("barra_embaixo", "0") != "1" || liquid::leopard() {
+    if !shell::setting_is("barra_embaixo", "0", "1") || liquid::leopard() {
         return false;
     }
     if crate::dock::hwnd().0.is_null() || crate::dock::posicao() != 0 {

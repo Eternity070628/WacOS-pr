@@ -1041,7 +1041,7 @@ unsafe fn draw_sidebar(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, pal: &
     let nr = new_folder_rect();
     let cy = (nr.top + nr.bottom) / 2.0;
     glyph(rt, br, "plus.circle", 27.0, cy, 15.0, 15.0, pal.text2);
-    text(rt, br, &tr("Nova Pasta"), &a().f.f13, rf(42.0, nr.top, nr.right, nr.bottom), pal.text2);
+    text(rt, br, tr_ref("Nova Pasta"), &a().f.f13, rf(42.0, nr.top, nr.right, nr.bottom), pal.text2);
 }
 unsafe fn draw_toolbar_buttons(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, pal: &Pal) {
     let dark = a().dark;
@@ -1172,7 +1172,7 @@ unsafe fn draw_toolbar_buttons(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush
         glyph(rt, br, "magnifyingglass", r.left + 14.0 + sx, TOOL_CY, 12.0, 12.0, pal.text2);
         let trr = rf(r.left + 26.0 + sx, r.top, r.right - 22.0 - sx, r.bottom);
         if a().search.is_empty() {
-            text(rt, br, &tr("Buscar"), &a().f.f13, trr, pal.text3);
+            text(rt, br, tr_ref("Buscar"), &a().f.f13, trr, pal.text3);
         }
         let tf = a().f.f13.clone();
         let mostra = a().focus == Focus::Search && !editor::focused();
@@ -1449,7 +1449,7 @@ unsafe fn draw_sheet(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, pal: &Pa
         stroke_rr(rt, br, inflate(fr, 1.0), 8.0, col(ac.r, ac.g, ac.b, 0.6), 2.0);
         let trr = rf(fr.left + 9.0, fr.top, fr.right - 9.0, fr.bottom);
         if a().ia_campo.is_empty() {
-            text(rt, br, &tr("Ex.: organize em tópicos, traduza para o inglês…"), &a().f.f13, trr, pal.text3);
+            text(rt, br, tr_ref("Ex.: organize em tópicos, traduza para o inglês…"), &a().f.f13, trr, pal.text3);
         }
         let tf = a().f.f13.clone();
         let mut campo = std::mem::take(&mut a().ia_campo);
@@ -1462,7 +1462,7 @@ unsafe fn draw_sheet(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, pal: &Pa
     a().sheet_ok = if sh.aviso { rf(x + (wd - bw) / 2.0, by, x + (wd + bw) / 2.0, by + 28.0) } else { rf(x + wd - 16.0 - bw, by, x + wd - 16.0, by + 28.0) };
     if !sh.aviso {
         fill_rr(rt, br, a().sheet_cancel, 7.0, if dark { col(1.0, 1.0, 1.0, 0.16) } else { col(0.0, 0.0, 0.0, 0.07) });
-        text(rt, br, &tr("Cancelar"), &a().f.f13c, a().sheet_cancel, pal.text);
+        text(rt, br, tr_ref("Cancelar"), &a().f.f13c, a().sheet_cancel, pal.text);
     }
     // apagar: vermelho; os outros (pedir à IA, avisos): a cor de destaque do sistema
     fill_rr(rt, br, a().sheet_ok, 7.0, if sh.campo || sh.aviso { col(0.0, 0.48, 1.0, 1.0) } else { col(1.0, 0.27, 0.23, 1.0) });
@@ -1584,7 +1584,7 @@ unsafe fn draw_sketch(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, pal: &P
         fill_rr(rt, br, rf(p.left - k, p.top - k + 4.0, p.right + k, p.bottom + k + 6.0), 16.0 + k, col(0.0, 0.0, 0.0, 0.04));
     }
     fill_rr(rt, br, p, 16.0, if dark { col(0.17, 0.17, 0.18, 1.0) } else { col(0.965, 0.965, 0.97, 1.0) });
-    text(rt, br, &tr("Desenho"), &a().f.f13c, rf(p.left, p.top + 12.0, p.right, p.top + 34.0), pal.text);
+    text(rt, br, tr_ref("Desenho"), &a().f.f13c, rf(p.left, p.top + 12.0, p.right, p.top + 34.0), pal.text);
     let cv = a().sk.canvas;
     fill_rr(rt, br, cv, 8.0, col(1.0, 1.0, 1.0, 1.0));
     stroke_rr(rt, br, cv, 8.0, col(0.0, 0.0, 0.0, 0.12), 1.0);
@@ -1592,7 +1592,7 @@ unsafe fn draw_sketch(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, pal: &P
     sketch_strokes(rt, br, pt(cv.left, cv.top), 1.0);
     rt.PopAxisAlignedClip();
     if a().sk.strokes.is_empty() {
-        text(rt, br, &tr("Desenhe aqui com o mouse ou a caneta"), &a().f.f13c, cv, col(0.0, 0.0, 0.0, 0.3));
+        text(rt, br, tr_ref("Desenhe aqui com o mouse ou a caneta"), &a().f.f13c, cv, col(0.0, 0.0, 0.0, 0.3));
     }
     for k in 0..5 {
         let s = a().sk.sw[k];

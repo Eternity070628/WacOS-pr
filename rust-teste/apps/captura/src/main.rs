@@ -1307,8 +1307,8 @@ fn layout_bar(m: &Mon) {
     let sc = m.sc;
     let (bh, pad, bw, ih, cw, sep) = (52.0 * sc, 8.0 * sc, 44.0 * sc, 38.0 * sc, 34.0 * sc, 17.0 * sc);
     let f = fmt(13.0 * sc, DWRITE_FONT_WEIGHT_NORMAL);
-    let opt_w = text_w(&tr("Opções"), &f) + 34.0 * sc;
-    let cap_w = text_w(&tr("Capturar"), &f) + 30.0 * sc;
+    let opt_w = text_w(tr_ref("Opções"), &f) + 34.0 * sc;
+    let cap_w = text_w(tr_ref("Capturar"), &f) + 30.0 * sc;
     let total = pad + cw + sep + 3.0 * bw + sep + 2.0 * bw + sep + opt_w + 4.0 * sc + cap_w + pad;
     let cx = (m.rc.left + m.rc.right) as f32 / 2.0;
     let bottom = (m.rc.bottom as f32 - 120.0 * sc).min(m.work.bottom as f32 - 24.0 * sc);
@@ -1512,12 +1512,12 @@ unsafe fn draw_bar(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, o: &Ov) {
         };
         match b {
             B_OPTIONS => {
-                text(rt, br, &tr("Opções"), &f13, rf(r.left + 12.0 * sc, r.top, r.right, r.bottom), col(0.93, 0.93, 0.94, a_), LEAD);
+                text(rt, br, tr_ref("Opções"), &f13, rf(r.left + 12.0 * sc, r.top, r.right, r.bottom), col(0.93, 0.93, 0.94, a_), LEAD);
                 br.SetColor(&col(0.93, 0.93, 0.94, a_));
                 let (x, k) = (r.right - 15.0 * sc, 3.2 * sc);
                 draw_polyline(rt, br, &[pt(x - k, c.y - k / 2.0), pt(x, c.y + k / 2.0), pt(x + k, c.y - k / 2.0)], 1.4 * sc, false, None);
             }
-            B_CAPTURE => text(rt, br, &tr("Capturar"), &f13, r, col(0.95, 0.95, 0.96, if en { 1.0 } else { 0.32 }), DWRITE_TEXT_ALIGNMENT_CENTER),
+            B_CAPTURE => text(rt, br, tr_ref("Capturar"), &f13, r, col(0.95, 0.95, 0.96, if en { 1.0 } else { 0.32 }), DWRITE_TEXT_ALIGNMENT_CENTER),
             _ => draw_icon(rt, br, o.dash.as_ref(), b, c, sc, a_),
         }
     }

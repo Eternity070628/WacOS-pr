@@ -522,7 +522,7 @@ fn paint_estado(r: RectF) {
     fill(r, rgb(18, 18, 20, 1.0), 0.0);
     let c = centro(r);
     if a().estado == Estado::Iniciando {
-        text(&tr("Iniciando a câmera…"), tf("msg"), rf(r.left, c.y - 12.0, r.right, c.y + 12.0), rgb(152, 152, 157, 1.0));
+        text(tr_ref("Iniciando a câmera…"), tf("msg"), rf(r.left, c.y - 12.0, r.right, c.y + 12.0), rgb(152, 152, 157, 1.0));
         return;
     }
     let cinza = rgb(152, 152, 157, 1.0);

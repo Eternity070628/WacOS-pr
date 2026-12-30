@@ -263,7 +263,7 @@ mod tiling {
                 br.SetColor(&accent);
                 rt.FillRoundedRectangle(&rr(fs, 8.0, 8.0), &br);
             }
-            txt(&tr("Tela Cheia"), &tf, rf(M + 1.0, fs.top, W - M, fs.bottom), if fhot { col(1.0, 1.0, 1.0, 1.0) } else { text });
+            txt(tr_ref("Tela Cheia"), &tf, rf(M + 1.0, fs.top, W - M, fs.bottom), if fhot { col(1.0, 1.0, 1.0, 1.0) } else { text });
             // seta ›
             let (x, y) = (W - M - 6.0, (fs.top + fs.bottom) / 2.0);
             br.SetColor(&if fhot { col(1.0, 1.0, 1.0, 1.0) } else { text });

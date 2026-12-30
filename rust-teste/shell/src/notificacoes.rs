@@ -949,7 +949,7 @@ unsafe extern "system" fn veil_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
     DefWindowProcW(h, m, w, l)
 }
 fn veil_enabled() -> bool {
-    shell::setting("notificacoes_veu", "0") == "1" && !liquid::leopard() && !backdrop::current().reduce && !backdrop::sem_transparencia()
+    shell::setting_is("notificacoes_veu", "0", "1") && !liquid::leopard() && !backdrop::current().reduce && !backdrop::sem_transparencia()
 }
 fn veil_create(hi: HINSTANCE) {
     let v = VEIL.get();
@@ -1158,15 +1158,14 @@ unsafe fn text(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, s: &str, tf: 
     }
     let _ = comum::cjk::alinhar(tf, al);
     let _ = tf.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-    let w_ = w(s);
     if shadow {
         for (dy, a) in [(1.0, 0.22), (0.0, 0.10)] {
             br.SetColor(&col(0.0, 0.0, 0.0, a * c.a));
-            dc.DrawText(&w_, tf, &rf(r.left, r.top + dy, r.right, r.bottom + dy), br, D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+            comum::texto::desenhar(dc, ui::dw(), s, tf, rf(r.left, r.top + dy, r.right, r.bottom + dy), br, D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
     }
     br.SetColor(&c);
-    dc.DrawText(&w_, tf, &r, br, D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, DWRITE_MEASURING_MODE_NATURAL);
+    comum::texto::desenhar(dc, ui::dw(), s, tf, r, br, D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
 }
 const LEAD: DWRITE_TEXT_ALIGNMENT = DWRITE_TEXT_ALIGNMENT_LEADING;
 const CENTER: DWRITE_TEXT_ALIGNMENT = DWRITE_TEXT_ALIGNMENT_CENTER;
@@ -1791,7 +1790,7 @@ fn paint_calendar(dc: &ID2D1DeviceContext, w_: f32, h: f32, dark: bool) {
         text(dc, &br, &t.wDay.to_string(), &big, rf(14.0, 28.0, split - 10.0, if wide { 96.0 } else { 82.0 }), ink, LEAD, false);
         let (today_ev, upcoming) = if wide { calendar_today_upcoming() } else { (Vec::new(), Vec::new()) };
         if !wide {
-            text(dc, &br, &tr("Nenhum evento hoje"), &tf(TF_TIME), rf(16.0, h - 36.0, split - 10.0, h - 18.0), sub, LEAD, false);
+            text(dc, &br, tr_ref("Nenhum evento hoje"), &tf(TF_TIME), rf(16.0, h - 36.0, split - 10.0, h - 18.0), sub, LEAD, false);
         } else {
             const MONTHS: [&str; 12] = ["JANEIRO", "FEVEREIRO", "MARÇO", "ABRIL", "MAIO", "JUNHO", "JULHO", "AGOSTO", "SETEMBRO", "OUTUBRO", "NOVEMBRO", "DEZEMBRO"];
             let month_lbl = format!("{} {}", tr(MONTHS[(t.wMonth as usize).saturating_sub(1).min(11)]), t.wYear);
@@ -1821,7 +1820,7 @@ fn paint_calendar(dc: &ID2D1DeviceContext, w_: f32, h: f32, dark: bool) {
                 }
             } else {
                 text(dc, &br, &tr("Hoje").to_uppercase(), &tf(TF_PILL), rf(rx, 14.0, rr_, 30.0), sub, LEAD, false);
-                text(dc, &br, &tr("Nenhum evento hoje"), &tf(TF_TIME), rf(rx, 44.0, rr_, 66.0), sub, LEAD, false);
+                text(dc, &br, tr_ref("Nenhum evento hoje"), &tf(TF_TIME), rf(rx, 44.0, rr_, 66.0), sub, LEAD, false);
             }
         }
     }
@@ -1929,7 +1928,7 @@ fn central_on(k: usize) -> bool {
     shell::setting(&format!("central_{}", CENTRAL_W[k].0), "1") != "0"
 }
 fn calendar_month() -> bool {
-    shell::setting("central_calendario_mes", "0") == "1"
+    shell::setting_is("central_calendario_mes", "0", "1")
 }
 fn default_widgets() {
     let st = n();
@@ -2177,8 +2176,8 @@ unsafe fn paint_on(dc: &ID2D1DeviceContext, _k: f32, vh: f32) {
                 br.SetColor(&p.text2);
                 let cx = (r.left + r.right) / 2.0;
                 simbolo::draw(&dc.cast().unwrap(), "bell.badge.fill", rf(cx - 11.0, r.top + 14.0, cx + 11.0, r.top + 36.0), &br.cast().unwrap());
-                text(dc, &br, &tr("Sem Notificações"), &tf(TF_TITLE), rf(r.left, r.top + 40.0, r.right, r.top + 58.0), p.text, CENTER, false);
-                text(dc, &br, &tr("Permita que o Shell leia as notificações do Windows."), &tf(TF_TIME), rf(r.left, r.top + 58.0, r.right, r.top + 74.0), p.text2, CENTER, false);
+                text(dc, &br, tr_ref("Sem Notificações"), &tf(TF_TITLE), rf(r.left, r.top + 40.0, r.right, r.top + 58.0), p.text, CENTER, false);
+                text(dc, &br, tr_ref("Permita que o Shell leia as notificações do Windows."), &tf(TF_TIME), rf(r.left, r.top + 58.0, r.right, r.top + 74.0), p.text2, CENTER, false);
             }
         }
         continue_layer(dc, clip, fade);
@@ -2961,12 +2960,12 @@ fn banner_ms() -> u64 {
     (shell::setting("notif_duracao", "5").parse::<f64>().unwrap_or(5.0).clamp(2.0, 30.0) * 1000.0) as u64
 }
 fn banners_on() -> bool {
-    shell::setting("banners_mac", "1") != "0"
+    !shell::setting_is("banners_mac", "1", "0")
 }
 /// a Ilha Dinâmica mostra as notificações: o toast do Windows também sai, mesmo com os banners do Mac desligados
 /// (issue #567: o do Windows aparecia embaixo à direita e depois o da Ilha)
 fn avisos_na_ilha() -> bool {
-    ilha::on() && shell::setting("ilha_notificacoes", "1") != "0"
+    ilha::on() && !shell::setting_is("ilha_notificacoes", "1", "0")
 }
 fn ban_target_y(i: usize) -> f32 {
     let mut y = top();

@@ -211,7 +211,7 @@ impl Pintor<'_> {
         let titulo = tr("Uso de IA");
         let Some(s) = s else {
             self.text_mid(0.0, 10.0, &titulo, 13.5, 600, self.tinta(0xF2), 0.0);
-            self.text(0.0, 32.0, &tr("Lendo os logs…"), 11.5, 400, self.tinta(0x80), 0.0);
+            self.text(0.0, 32.0, tr_ref("Lendo os logs…"), 11.5, 400, self.tinta(0x80), 0.0);
             return 32.0 + self.line_h(11.5, 400);
         };
         let agora = ia_uso::agora();
@@ -229,7 +229,7 @@ impl Pintor<'_> {
         let big_h = self.line_h(34.0, 600);
         let bw = self.text(0.0, y, &taxa(r5), 34.0, 600, self.tinta(255), 0.0);
         let small_h = self.line_h(15.0, 500);
-        self.text(bw + 5.0, y + big_h - 7.0 - small_h, &tr("tok/s"), 15.0, 500, self.tinta(0x8C), 0.0);
+        self.text(bw + 5.0, y + big_h - 7.0 - small_h, tr_ref("tok/s"), 15.0, 500, self.tinta(0x8C), 0.0);
         y += big_h - 3.0;
         let linha = tr("últimos 5 min  ·  média de 30 min: %1 tok/s").replace("%1", &taxa(s.taxa30()));
         self.text(0.0, y, &linha, 12.0, 400, self.tinta(0x99), w);
@@ -266,7 +266,7 @@ impl Pintor<'_> {
         }
         y += alt + 5.0;
         let lh = self.line_h(10.5, 400);
-        self.text(0.0, y, &tr("há 24 h"), 10.5, 400, self.tinta(0x66), 0.0);
+        self.text(0.0, y, tr_ref("há 24 h"), 10.5, 400, self.tinta(0x66), 0.0);
         let pico = tr("pico de %1 tok/h").replace("%1", &compacto(max as f64));
         let pw = self.text_w(&pico, 10.5, 400);
         self.text((w - pw) / 2.0, y, &pico, 10.5, 400, self.tinta(0x66), 0.0);
@@ -381,7 +381,7 @@ impl Pintor<'_> {
         const MAX: usize = 4;
         let w = self.w;
         let ocupadas = lista.iter().filter(|s| s.tok5 > 0).count();
-        self.text(0.0, y, &tr("Sessões"), 12.0, 600, self.tinta(0xD0), 0.0);
+        self.text(0.0, y, tr_ref("Sessões"), 12.0, 600, self.tinta(0xD0), 0.0);
         let em30 = tr("%1 em 30 min").replace("%1", &lista.len().to_string());
         let cab = if ocupadas > 0 { format!("{}  ·  {em30}", tr("%1 trabalhando").replace("%1", &ocupadas.to_string())) } else { em30 };
         let hw = self.text_w(&cab, 11.0, 400);

@@ -579,7 +579,7 @@ fn tinta() -> (Cor, f32) {
     }
 }
 unsafe fn txt(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, t: &str, tf: &IDWriteTextFormat, r: RectF) {
-    dc.DrawText(&w(t), tf, &r, br, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
+    comum::texto::desenhar(dc, crate::ui::dw(), t, tf, r, br, D2D1_DRAW_TEXT_OPTIONS_NONE);
 }
 unsafe fn icone_simbolo(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, nome: &str, r: RectF, c: Cor) {
     br.SetColor(&c);
@@ -590,13 +590,7 @@ unsafe fn icone_simbolo(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, nome
 }
 /// largura de um texto na fonte (para o completar em cinza e as partes do caminho)
 fn largura(t: &str, tf: &IDWriteTextFormat) -> f32 {
-    unsafe {
-        ui::dw().CreateTextLayout(&w(t), tf, 10000.0, 40.0).ok().and_then(|l| {
-            let mut m = DWRITE_TEXT_METRICS::default();
-            l.GetMetrics(&mut m).ok().map(|_| m.widthIncludingTrailingWhitespace)
-        })
-    }
-    .unwrap_or(0.0)
+    comum::texto::medidas(ui::dw(), tf, t, 10000.0, 40.0).map_or(0.0, |m| m.widthIncludingTrailingWhitespace)
 }
 /// as partes que a linha mostra: um caminho vira as três últimas pastas separadas por "›" (como o Mac); um comando
 /// fica inteiro. A última parte leva o começo digitado em negrito
@@ -623,7 +617,7 @@ unsafe fn desenha(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, _h: f32) {
     let dentro = campo_rect();
     if st.campo.is_empty() {
         br.SetColor(&fraco);
-        txt(dc, br, &tr("Programa, pasta, documento ou endereço"), &tfc, dentro);
+        txt(dc, br, tr_ref("Programa, pasta, documento ou endereço"), &tfc, dentro);
     }
     if let (Ok(sel), Ok(tb), Ok(cb)) = (dc.CreateSolidColorBrush(&col(acc.r, acc.g, acc.b, 0.30), None), dc.CreateSolidColorBrush(&texto, None), dc.CreateSolidColorBrush(&acc, None)) {
         let (sel, tb, cb): (ID2D1Brush, ID2D1Brush, ID2D1Brush) = (sel.cast().unwrap(), tb.cast().unwrap(), cb.cast().unwrap());
@@ -690,7 +684,7 @@ unsafe fn desenha(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, _h: f32) {
         br.SetColor(&acor);
         let tf_admin = fmt(11.5, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_LEADING);
         dc.PushAxisAlignedClip(&rf(ar.left + 23.0, ar.top, ar.right - 8.0, ar.bottom), D2D1_ANTIALIAS_MODE_ALIASED);
-        txt(dc, br, &tr("Executar como administrador"), &tf_admin, rf(ar.left + 24.0, ar.top, ar.right - 8.0, ar.bottom));
+        txt(dc, br, tr_ref("Executar como administrador"), &tf_admin, rf(ar.left + 24.0, ar.top, ar.right - 8.0, ar.bottom));
         dc.PopAxisAlignedClip();
     }
     if st.sugs.is_empty() {

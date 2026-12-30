@@ -299,13 +299,13 @@ pub unsafe fn draw_trash_bar(rt: &ID2D1RenderTarget, pal: &Palette, b: &ID2D1Sol
     rt.DrawLine(pt(sw, y + TRASH_BAR_H - 0.5), pt(w_, y + TRASH_BAR_H - 0.5), b, 1.0, None);
     let bb = br(b);
     b.SetColor(&pal.text);
-    text(rt, &tr("Lixeira"), &s().f.side.clone(), rf(sw + 16.0, y, sw + 200.0, y + TRASH_BAR_H), &bb); // à esquerda, como no Mac
+    text(rt, tr_ref("Lixeira"), &s().f.side.clone(), rf(sw + 16.0, y, sw + 200.0, y + TRASH_BAR_H), &bb); // à esquerda, como no Mac
     let r = trash_empty_rect();
     let any = !s().all.is_empty();
     let pr = s().trash_press;
     fill_rr(rt, b, r, 6.0, if dark { col(1.0, 1.0, 1.0, if pr { 0.26 } else { 0.16 }) } else { col(0.0, 0.0, 0.0, if pr { 0.14 } else { 0.07 }) });
     b.SetColor(&if any { pal.text } else { pal.text2 });
-    text(rt, &tr("Esvaziar"), &s().f.ql_button.clone(), r, &bb);
+    text(rt, tr_ref("Esvaziar"), &s().f.ql_button.clone(), r, &bb);
 }
 pub unsafe fn draw_scope_bar(rt: &ID2D1RenderTarget, pal: &Palette, b: &ID2D1SolidColorBrush) {
     if !s().searching {
@@ -320,7 +320,7 @@ pub unsafe fn draw_scope_bar(rt: &ID2D1RenderTarget, pal: &Palette, b: &ID2D1Sol
     let bb = br(b);
     let tf = s().f.ql_button.clone();
     b.SetColor(&pal.text2);
-    text(rt, &tr("Buscar:"), &tf, rf(sw + 14.0, y, sw + 62.0, y + SCOPE_H), &bb);
+    text(rt, tr_ref("Buscar:"), &tf, rf(sw + 14.0, y, sw + 62.0, y + SCOPE_H), &bb);
     let labels = [tr("Este Computador"), format!("{}{}{}", tr("“"), display_name(&s().search_home), tr("”"))];
     let scopes = if s().search_home.is_empty() { 1 } else { 2 };
     for k in 0..scopes {
@@ -545,7 +545,7 @@ pub unsafe fn draw_go_to(rt: &ID2D1RenderTarget, pal: &Palette, b: &ID2D1SolidCo
     let tff = s().f.go_field.clone();
     if s().go.is_empty() {
         b.SetColor(&pal.text2);
-        text(rt, &tr("Digite um caminho"), &tff, fr, &bb);
+        text(rt, tr_ref("Digite um caminho"), &tff, fr, &bb);
     }
     if let (Ok(sel), Ok(txt)) = (rt.CreateSolidColorBrush(&col(pal.accent.r, pal.accent.g, pal.accent.b, 0.30), None), rt.CreateSolidColorBrush(&pal.text, None)) {
         let (sb, tb): (ID2D1Brush, ID2D1Brush) = (br(&sel), br(&txt));
@@ -563,7 +563,7 @@ pub unsafe fn draw_go_to(rt: &ID2D1RenderTarget, pal: &Palette, b: &ID2D1SolidCo
         return;
     }
     b.SetColor(&pal.text2);
-    text(rt, &tr("Ir para:"), &s().f.go_head.clone(), rf(r.left + 18.0, r.top + 46.0, r.right - 18.0, r.top + 66.0), &bb);
+    text(rt, tr_ref("Ir para:"), &s().f.go_head.clone(), rf(r.left + 18.0, r.top + 46.0, r.right - 18.0, r.top + 66.0), &bb);
     let typed = go_expand(&s().go.string());
     let pre_len = typed.rfind('\\').map(|c| typed[c + 1..].chars().count()).unwrap_or(0);
     let (tfr, tfb) = (s().f.go_row.clone(), s().f.go_row_b.clone());

@@ -231,16 +231,7 @@ fn alto_texto(t: &str, tf: &IDWriteTextFormat, larg: f32) -> f32 {
     if t.is_empty() {
         return 0.0;
     }
-    unsafe {
-        ui::dw()
-            .CreateTextLayout(&w(t), tf, larg.max(10.0), 10000.0)
-            .ok()
-            .and_then(|l| {
-                let mut m = DWRITE_TEXT_METRICS::default();
-                l.GetMetrics(&mut m).ok().map(|_| m.height)
-            })
-            .unwrap_or(16.0)
-    }
+    comum::texto::medidas(ui::dw(), tf, t, larg.max(10.0), 10000.0).map_or(16.0, |m| m.height)
 }
 fn tinta() -> (Cor, f32) {
     let dark = ui::dark();
@@ -367,7 +358,7 @@ fn medir() -> f32 {
 unsafe fn txt(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, t: &str, tf: &IDWriteTextFormat, r: RectF, c: Cor) {
     br.SetColor(&c);
     dc.PushAxisAlignedClip(&r, D2D1_ANTIALIAS_MODE_ALIASED);
-    dc.DrawText(&w(t), tf, &r, br, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
+    comum::texto::desenhar(dc, crate::ui::dw(), t, tf, r, br, D2D1_DRAW_TEXT_OPTIONS_NONE);
     dc.PopAxisAlignedClip();
 }
 unsafe fn simbolo(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, nome: &str, r: RectF, c: Cor) {
@@ -580,7 +571,7 @@ unsafe fn desenha(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush) {
                     campo(dc, br, b, br_, focado, caret, "");
                     if b.is_empty() {
                         simbolo(dc, br, "magnifyingglass", rf(br_.left + 8.0, br_.top + 7.0, br_.left + 20.0, br_.bottom - 7.0), fraco);
-                        txt(dc, br, &tr("Buscar"), &fmt(13.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING), rf(br_.left + 26.0, br_.top, br_.right, br_.bottom), fraco);
+                        txt(dc, br, tr_ref("Buscar"), &fmt(13.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING), rf(br_.left + 26.0, br_.top, br_.right, br_.bottom), fraco);
                     }
                     top += 34.0;
                 }

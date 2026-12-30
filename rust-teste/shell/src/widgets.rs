@@ -1076,7 +1076,7 @@ unsafe fn paint_weather(dc: &Dc, br: &Br, w_: f32, h: f32, dark: bool, wx: &Weat
     }
     txt(dc, br, &temp, 44.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING, rf(14.0, 32.0, 200.0, 86.0), WHITE, true);
     if !wx.ok {
-        txt(dc, br, &tr("Buscando o tempo…"), 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, rf(0.0, 110.0, w_, 140.0), c(1.0, 1.0, 1.0, 0.7), false);
+        txt(dc, br, tr_ref("Buscando o tempo…"), 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, rf(0.0, 110.0, w_, 140.0), c(1.0, 1.0, 1.0, 0.7), false);
         return;
     }
     draw_icon(dc, br, icon_of(wx.code, wx.day), w_ - 26.0, 24.0, 22.0, dark);
@@ -1472,7 +1472,7 @@ unsafe fn paint_notes(dc: &Dc, br: &Br, w_: f32, h: f32, dark: bool) {
     icone_notas(dc, br, 16.0, 15.0, 18.0);
     txt_corte(dc, br, &tr("Notas"), 13.0, DWRITE_FONT_WEIGHT_BOLD, rf(40.0, 14.0, w_ - 14.0, 34.0), amarelo, false);
     let Some(n) = nota_recente() else {
-        txt(dc, br, &tr("Nenhuma nota"), 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, rf(0.0, h / 2.0 - 4.0, w_, h / 2.0 + 18.0), sub, false);
+        txt(dc, br, tr_ref("Nenhuma nota"), 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, rf(0.0, h / 2.0 - 4.0, w_, h / 2.0 + 18.0), sub, false);
         return;
     };
     let grande = h > SMALL + 1.0;
@@ -1542,7 +1542,7 @@ unsafe fn paint_reminders(dc: &Dc, br: &Br, w_: f32, h: f32, dark: bool) {
     txt(dc, br, &v.len().to_string(), 28.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_TRAILING, rf(w_ - 120.0, 10.0, w_ - 16.0, 46.0), azul, true);
     txt_corte(dc, br, &tr("Lembretes"), 13.0, DWRITE_FONT_WEIGHT_BOLD, rf(16.0, 46.0, w_ - 14.0, 64.0), azul, false);
     if v.is_empty() {
-        txt(dc, br, &tr("Nenhum lembrete"), 12.0, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_LEADING, rf(16.0, 72.0, w_ - 14.0, 92.0), sub, false);
+        txt(dc, br, tr_ref("Nenhum lembrete"), 12.0, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_LEADING, rf(16.0, 72.0, w_ - 14.0, 92.0), sub, false);
         return;
     }
     let largo = w_ > SMALL + 1.0;
@@ -3080,7 +3080,7 @@ unsafe extern "system" fn timer_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
                     paint(i);
                 }
             }
-            if shell::setting("barra_clima", "0") == "1" {
+            if shell::setting_is("barra_clima", "0", "1") {
                 crate::menubar::render_all(); // o tempo da barra de menus
             }
             LRESULT(0)

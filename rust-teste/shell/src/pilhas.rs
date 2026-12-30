@@ -351,7 +351,7 @@ unsafe fn draw_icon(dc: &ID2D1DeviceContext, f: &mut File, cx: f32, cy: f32, siz
     }
 }
 unsafe fn txt(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, t: &str, tf: &IDWriteTextFormat, r: RectF) {
-    dc.DrawText(&w(t), tf, &r, br, D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+    comum::texto::desenhar(dc, crate::ui::dw(), t, tf, r, br, D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }
 /// o corpo e a setinha numa peça só (Leopard) ou só a setinha
 unsafe fn arrow_shape(body: f32, rr_: f32, with_body: bool) -> Option<ID2D1PathGeometry> {
@@ -412,7 +412,7 @@ unsafe fn paint_leopard_on(dc: &ID2D1DeviceContext) {
     let mut files = FILES.lock().unwrap();
     if files.is_empty() {
         br.SetColor(&col(1.0, 1.0, 1.0, 0.6));
-        txt(dc, &br, &tr("Nenhum item"), &tf[1], rf(0.0, HEAD + 30.0, pw(), HEAD + 60.0));
+        txt(dc, &br, tr_ref("Nenhum item"), &tf[1], rf(0.0, HEAD + 30.0, pw(), HEAD + 60.0));
     }
     for (i, f) in files.iter_mut().enumerate() {
         let c = cell_rect(i);
@@ -476,7 +476,7 @@ unsafe fn paint_grid_on(dc: &ID2D1DeviceContext) {
     let mut files = FILES.lock().unwrap();
     if files.is_empty() {
         br.SetColor(&if dark { col(1.0, 1.0, 1.0, 0.5) } else { col(0.0, 0.0, 0.0, 0.45) });
-        txt(dc, &br, &tr("Nenhum item"), &tf[1], rf(0.0, HEAD + 30.0, pw(), HEAD + 60.0));
+        txt(dc, &br, tr_ref("Nenhum item"), &tf[1], rf(0.0, HEAD + 30.0, pw(), HEAD + 60.0));
     }
     for (i, f) in files.iter_mut().enumerate() {
         let c = cell_rect(i);

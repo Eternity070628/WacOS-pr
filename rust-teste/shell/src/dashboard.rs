@@ -111,7 +111,7 @@ fn f(size: f32, bold: bool, center: bool) -> IDWriteTextFormat {
 }
 unsafe fn txt(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, t: &str, tf: &IDWriteTextFormat, r: RectF, c: Cor) {
     br.SetColor(&c);
-    dc.DrawText(&w(t), tf, &r, br, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
+    comum::texto::desenhar(dc, crate::ui::dw(), t, tf, r, br, D2D1_DRAW_TEXT_OPTIONS_NONE);
 }
 unsafe fn grad(dc: &ID2D1DeviceContext, r: RectF, rad: f32, stops: &[(f32, Cor)], ellipse: bool) {
     let Some(lb) = linear(&dc.cast().unwrap(), stops, pt(0.0, r.top), pt(0.0, r.bottom)) else { return };
@@ -167,7 +167,7 @@ unsafe fn paint_clock(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, r: Rec
     // o brilho de vidro em cima do mostrador
     br.SetColor(&col(1.0, 1.0, 1.0, 0.25));
     dc.FillEllipse(&ell(pt(c.x, c.y - r2 * 0.45), r2 * 0.70, r2 * 0.42), br);
-    txt(dc, br, &tr("Hora Local"), &f(12.0, true, true), rf(r.left - 20.0, r.bottom - 16.0, r.right + 20.0, r.bottom + 2.0), col(1.0, 1.0, 1.0, 0.95));
+    txt(dc, br, tr_ref("Hora Local"), &f(12.0, true, true), rf(r.left - 20.0, r.bottom - 16.0, r.right + 20.0, r.bottom + 2.0), col(1.0, 1.0, 1.0, 0.95));
 }
 const DIAS: [&str; 7] = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
 const MESES: [&str; 12] = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];

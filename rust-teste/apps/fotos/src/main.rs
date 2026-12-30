@@ -657,7 +657,7 @@ fn paint_golden(sz: D2D_SIZE_F, dark: bool) {
         let icons = ["\u{E8B9}", "\u{EB51}", "\u{E823}", "\u{E714}", "\u{E722}"];
         let order = [0, 1, 2, 4, 3];
         let ys = [68.0, 132.0, 164.0, 196.0, 228.0];
-        text(&tr("Fixados"), tf("sec"), rf(16.0, 98.0, sb, 114.0), gray);
+        text(tr_ref("Fixados"), tf("sec"), rf(16.0, 98.0, sb, 114.0), gray);
         for k in 0..5 {
             let v = order[k];
             let r = rf(10.0, ys[k] - 16.0, sb - 10.0, ys[k] + 16.0);
@@ -730,7 +730,7 @@ fn paint() {
     text(&tr(NAMES[a().view as usize]), tf("title"), rf(sb + 16.0, 10.0, sz.width - 200.0, 32.0), text_c);
     text(&cf!(tr("%d itens"), a().shown.len()), tf("small"), rf(sb + 16.0, 30.0, sz.width - 200.0, 48.0), gray);
     fill(rf(0.0, 0.0, sb, sz.height), sidebar_color(), 0.0);
-    text(&tr("Fotos"), tf("head"), rf(16.0, 16.0, sb, 40.0), gray);
+    text(tr_ref("Fotos"), tf("head"), rf(16.0, 16.0, sb, 40.0), gray);
     let icons = ["\u{E8B9}", "\u{EB51}", "\u{E823}", "\u{E722}", "\u{E714}"];
     for i in 0..5 {
         let r = rf(8.0, 48.0 + i as f32 * 34.0, sb - 8.0, 48.0 + i as f32 * 34.0 + 30.0);
@@ -999,7 +999,7 @@ fn paint_editor(sz: D2D_SIZE_F) {
     text(&nome, tf("smallc"), rf(140.0, 14.0, sz.width - 180.0, 42.0), gray);
     let px = sz.width - panel;
     let mut y = 60.0;
-    text(&tr("Ajustar"), tf("title"), rf(px, y, sz.width - 20.0, y + 24.0), text_c);
+    text(tr_ref("Ajustar"), tf("title"), rf(px, y, sz.width - 20.0, y + 24.0), text_c);
     y += 34.0;
     let names = ["Luz", "Contraste", "Saturação", "Calor"];
     for (i, n) in names.iter().enumerate() {
@@ -1014,7 +1014,7 @@ fn paint_editor(sz: D2D_SIZE_F) {
         y += 50.0;
     }
     y += 6.0;
-    text(&tr("Filtros"), tf("title"), rf(px, y, sz.width - 20.0, y + 24.0), text_c);
+    text(tr_ref("Filtros"), tf("title"), rf(px, y, sz.width - 20.0, y + 24.0), text_c);
     y += 32.0;
     for i in 0..8 {
         let (cx, cy) = ((i % 2) as f32 * 120.0, (i / 2) as f32 * 36.0);
@@ -1027,7 +1027,7 @@ fn paint_editor(sz: D2D_SIZE_F) {
     btn(4, 0, rf(px + 120.0, y, px + 232.0, y + 32.0), &tr("Recortar"), cm);
     btn(5, 0, rf(px, y + 40.0, px + 232.0, y + 72.0), &tr("Restaurar Original"), false);
     if cm {
-        text(&tr("Arraste sobre a foto para escolher o recorte."), tf("small"), rf(px, y + 80.0, sz.width - 10.0, y + 100.0), gray);
+        text(tr_ref("Arraste sobre a foto para escolher o recorte."), tf("small"), rf(px, y + 80.0, sz.width - 10.0, y + 100.0), gray);
     }
 }
 fn slider_to(i: i32, x: f32) {

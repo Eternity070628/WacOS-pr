@@ -420,7 +420,7 @@ unsafe fn paint_on(dc: &ID2D1DeviceContext) {
     let text1 = if dark { col(1.0, 1.0, 1.0, 0.94) } else { col(0.0, 0.0, 0.0, 0.88) };
     let text2 = if dark { col(1.0, 1.0, 1.0, 0.55) } else { col(0.0, 0.0, 0.0, 0.50) };
     // cabeçalho: "Novidades do WacOS" e a versão
-    text(dc, &br, &tr("Novidades do WacOS"), 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, rf(60.0, light_y() - 10.0, W - 60.0, light_y() + 10.0), text1, false);
+    text(dc, &br, tr_ref("Novidades do WacOS"), 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, rf(60.0, light_y() - 10.0, W - 60.0, light_y() + 10.0), text1, false);
     let tag = versao();
     if !tag.is_empty() {
         text(dc, &br, &tag, 11.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING, rf(W - 120.0, light_y() - 9.0, W - 18.0, light_y() + 9.0), text2, false);

@@ -101,14 +101,7 @@ fn formato(tam: f32, peso: DWRITE_FONT_WEIGHT) -> IDWriteTextFormat {
     f
 }
 fn largura(t: &str, f: &IDWriteTextFormat) -> f32 {
-    unsafe {
-        ui::dw().CreateTextLayout(&util::w(t), f, 4000.0, 60.0).ok().map(|l| {
-            let mut m = DWRITE_TEXT_METRICS::default();
-            let _ = l.GetMetrics(&mut m);
-            m.widthIncludingTrailingWhitespace
-        })
-    }
-    .unwrap_or(60.0)
+    comum::texto::medidas(ui::dw(), f, t, 4000.0, 60.0).map_or(60.0, |m| m.widthIncludingTrailingWhitespace)
 }
 fn escala(p: POINT) -> (f32, MONITORINFO) {
     unsafe {

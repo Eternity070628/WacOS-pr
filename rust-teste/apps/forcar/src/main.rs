@@ -398,7 +398,7 @@ fn layout() -> Layout {
     let head_h = if a().memory { 74.0 } else { 54.0 };
     let head = rf(PAD, 14.0, s.width - PAD, 14.0 + head_h);
     let list = rf(PAD, head.bottom + 4.0, s.width - PAD, s.height - if gg() { 61.0 } else { 56.0 });
-    let bw = (text_w(tf("btn"), &tr("Forçar Encerrar")) + if gg() { 36.0 } else { 28.0 }).max(if gg() { 84.0 } else { 110.0 });
+    let bw = (text_w(tf("btn"), tr_ref("Forçar Encerrar")) + if gg() { 36.0 } else { 28.0 }).max(if gg() { 84.0 } else { 110.0 });
     let btn = if gg() { rf(s.width - 16.0 - bw, s.height - 16.0 - btn_h(), s.width - 16.0, s.height - 16.0) } else { rf(s.width - PAD - bw, s.height - 40.0, s.width - PAD, s.height - 40.0 + btn_h()) };
     let note = rf(PAD, s.height - if gg() { 50.0 } else { 44.0 }, btn.left - 12.0, s.height - 12.0);
     let sw = (s.width - 40.0).min(320.0);
@@ -436,10 +436,10 @@ fn paint() {
     let l = layout();
     clear(p.bg);
     if a().memory {
-        text(&tr("Seu sistema ficou sem memória para aplicativos."), tf("bold"), rf(l.head.left, l.head.top, l.head.right, l.head.top + 22.0), p.text);
-        text(&tr("Para evitar problemas com o computador, encerre os aplicativos que não estiver usando."), tf("body"), rf(l.head.left, l.head.top + 24.0, l.head.right, l.head.bottom), p.text);
+        text(tr_ref("Seu sistema ficou sem memória para aplicativos."), tf("bold"), rf(l.head.left, l.head.top, l.head.right, l.head.top + 22.0), p.text);
+        text(tr_ref("Para evitar problemas com o computador, encerre os aplicativos que não estiver usando."), tf("body"), rf(l.head.left, l.head.top + 24.0, l.head.right, l.head.bottom), p.text);
     } else {
-        text(&tr("Se um aplicativo não responder por algum tempo, selecione o nome dele e clique em Forçar Encerrar."), tf("body"), l.head, p.text);
+        text(tr_ref("Se um aplicativo não responder por algum tempo, selecione o nome dele e clique em Forçar Encerrar."), tf("body"), l.head, p.text);
     }
     let rad = if gg() { 0.0 } else { 5.0 };
     fill(l.list, p.list, rad);
@@ -474,13 +474,13 @@ fn paint() {
         let nw = text_w(tf("row"), &ap.name).min(right - tx);
         text(&ap.name, tf("row"), rf(tx, r.top, tx + nw + 1.0, r.bottom), if sel { branco } else { p.text });
         if ap.hung {
-            text(&tr("(Não Respondendo)"), tf("row"), rf(tx + nw + 5.0, r.top, right, r.bottom), if sel { rgb(255, 210, 205, 1.0) } else { p.red });
+            text(tr_ref("(Não Respondendo)"), tf("row"), rf(tx + nw + 5.0, r.top, right, r.bottom), if sel { rgb(255, 210, 205, 1.0) } else { p.red });
         }
         y += rh;
     }
     pop_clip();
     stroke_rect(rf(l.list.left + 0.5, l.list.top + 0.5, l.list.right - 0.5, l.list.bottom - 0.5), p.border, rad, 1.0);
-    text(&tr("Você pode abrir esta janela pressionando Ctrl\u{00A0}+\u{00A0}Alt\u{00A0}+\u{00A0}Esc."), tf("small"), l.note, p.text2);
+    text(tr_ref("Você pode abrir esta janela pressionando Ctrl\u{00A0}+\u{00A0}Alt\u{00A0}+\u{00A0}Esc."), tf("small"), l.note, p.text2);
     button(l.btn, &tr("Forçar Encerrar"), true, a().sel != 0 && a().sheet == 0, a().hover == -2, &p);
     if a().sheet != 0 {
         let s = size();

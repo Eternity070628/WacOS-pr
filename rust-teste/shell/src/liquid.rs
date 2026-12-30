@@ -25,12 +25,12 @@ pub fn system1() -> bool {
 }
 /// o System 1 escolhido no ajustes.txt (lido direto, para quem roda antes do backdrop::reload: o Reduzir movimento)
 pub fn system1_ajuste() -> bool {
-    crate::shell::setting("liquid_glass", "0") != "1" && crate::shell::setting("system1", "0") == "1"
+    !crate::shell::setting_is("liquid_glass", "0", "1") && crate::shell::setting_is("system1", "0", "1")
 }
 /// System 1 com a mesa pontilhada (system1_pontilhado, padrão ligado): o cinza de 50 % em xadrez de 1 pixel no lugar do
 /// papel de parede. É só desenho do Shell: o papel de parede do Windows não muda e volta ao desligar ou sair do tema
 pub fn system1_pontilhado() -> bool {
-    system1_ajuste() && crate::shell::setting("system1_pontilhado", "1") != "0"
+    system1_ajuste() && !crate::shell::setting_is("system1_pontilhado", "1", "0")
 }
 /// contorno especular (o vidro "clear": fio branco em volta toda, sem borda escura)
 pub unsafe fn rim(dc: &ID2D1RenderTarget, r: RectF, rad: f32, dark: bool, strength: f32, spec: f32, lx: f32, ly: f32) {

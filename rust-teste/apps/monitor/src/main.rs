@@ -1447,8 +1447,8 @@ unsafe fn draw_toolbar(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, pal: &
     }
     draw_lights(rt, br);
     let d = recuo_esq();
-    text(rt, br, &tr("Monitor de Atividade"), &tf("14b"), rf(108.0 + d, 8.0, pill_a().left - 6.0, 28.0), pal.text);
-    text(rt, br, &tr("Todos os Processos"), &tf("12"), rf(108.0 + d, 26.0, pill_a().left - 6.0, 42.0), pal.text2);
+    text(rt, br, tr_ref("Monitor de Atividade"), &tf("14b"), rf(108.0 + d, 8.0, pill_a().left - 6.0, 28.0), pal.text);
+    text(rt, br, tr_ref("Todos os Processos"), &tf("12"), rf(108.0 + d, 26.0, pill_a().left - 6.0, 42.0), pal.text2);
     pill(rt, br, pal, pill_a());
     pill(rt, br, pal, pill_b());
     let sel = selected().is_some();
@@ -1908,7 +1908,7 @@ unsafe fn draw_sheet(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, pal: &Pa
             text(rt, br, "!", &tf("13c"), q, col(1.0, 1.0, 1.0, 1.0));
         }
         let tb = wrap_fmt(13.0, DWRITE_FONT_WEIGHT_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING);
-        text(rt, br, &tr("Tem certeza de que deseja encerrar este processo?"), &tb, rf(r.left + 84.0, r.top + 20.0, r.right - 20.0, r.top + 56.0), pal.text);
+        text(rt, br, tr_ref("Tem certeza de que deseja encerrar este processo?"), &tb, rf(r.left + 84.0, r.top + 20.0, r.right - 20.0, r.top + 56.0), pal.text);
         let msg = &a().sheet_msg;
         let corpo = if msg.is_empty() { format!("{}{}{}{}{}", tr("“"), p.name, tr("” (PID "), p.pid, tr("). Forçar o encerramento fecha o processo na hora, sem salvar nada.")) } else { msg.clone() };
         text(rt, br, &corpo, &wrap, rf(r.left + 84.0, r.top + 58.0, r.right - 20.0, r.top + 100.0), if msg.is_empty() { pal.text2 } else { col(0.92, 0.27, 0.25, 1.0) });

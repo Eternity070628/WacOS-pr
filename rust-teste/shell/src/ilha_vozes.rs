@@ -849,7 +849,7 @@ unsafe fn px_vozes(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, ca: RectF
     let mut y = ca.top;
     // o título e "Importar"
     quadradinho(dc, br, rf(ca.left, y, ca.left + 22.0, y + 22.0), (0x5ac8fa, 0x2f8fff), "waveform");
-    text(dc, br, &tr("Vozes"), &f.val, rf(ca.left + 30.0, y - 1.0, ca.right - 200.0, y + 23.0), WHITE);
+    text(dc, br, comum::tr_ref("Vozes"), &f.val, rf(ca.left + 30.0, y - 1.0, ca.right - 200.0, y + 23.0), WHITE);
     let imp = tr("Importar");
     let iw = largura_texto(&imp, &f.small) + 40.0;
     let ir = rf(ca.right - iw, y, ca.right, y + 22.0);
@@ -880,7 +880,7 @@ unsafe fn px_vozes(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, ca: RectF
     let tx = rf(br_.left + 27.0, br_.top, br_.right - 26.0, br_.bottom);
     let txt = if ativo { ia().escrito.clone() } else { u.busca.clone() };
     if txt.is_empty() && !ativo {
-        text(dc, br, &tr("Buscar vozes no Hugging Face (ex.: pt_BR, miro, female)"), &f.small, tx, GRAY2);
+        text(dc, br, comum::tr_ref("Buscar vozes no Hugging Face (ex.: pt_BR, miro, female)"), &f.small, tx, GRAY2);
     } else {
         text(dc, br, &txt, &f.small, tx, WHITE);
     }
@@ -950,16 +950,16 @@ unsafe fn px_vozes(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, ca: RectF
         .collect() };
     match &cat {
         None => {
-            text(dc, br, &tr("Carregando o catálogo de vozes…"), &f.small_c, area, GRAY);
+            text(dc, br, comum::tr_ref("Carregando o catálogo de vozes…"), &f.small_c, area, GRAY);
         }
         Some(Err(e)) => {
             text(dc, br, e, &f.small_c, area, GRAY);
         }
         Some(Ok(_)) if u.fonte == 3 && busca.as_ref().is_some_and(|b| b.1.is_none()) => {
-            text(dc, br, &tr("Buscando no Hugging Face…"), &f.small_c, area, GRAY);
+            text(dc, br, comum::tr_ref("Buscando no Hugging Face…"), &f.small_c, area, GRAY);
         }
         Some(Ok(_)) if u.fonte == 3 && u.visiveis.is_empty() => {
-            text(dc, br, &tr("Nenhuma voz do Piper encontrada para essa busca"), &f.small_c, area, GRAY);
+            text(dc, br, comum::tr_ref("Nenhuma voz do Piper encontrada para essa busca"), &f.small_c, area, GRAY);
         }
         Some(Ok(_)) if u.visiveis.is_empty() => {
             text(dc, br, &tr(if u.fonte == 2 { "Nenhuma voz baixada ainda" } else { "Nenhuma voz neste idioma" }), &f.small_c, area, GRAY);

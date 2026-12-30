@@ -348,8 +348,8 @@ unsafe fn draw_window(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, sn: &S
     br.SetColor(&col(0.62, 0.62, 0.62, 1.0));
     dc.DrawLine(pt(0.0, HEAD - 0.5), pt(ww, HEAD - 0.5), br, 1.0, None);
     br.SetColor(&col(0.0, 0.0, 0.0, 0.85));
-    txt(dc, br, &tr("Nome"), &f[2], rf(30.0, 22.0, ww * 0.6, HEAD));
-    txt(dc, br, &tr("Data de Modificação"), &f[2], rf(ww * 0.62, 22.0, ww - 10.0, HEAD));
+    txt(dc, br, tr_ref("Nome"), &f[2], rf(30.0, 22.0, ww * 0.6, HEAD));
+    txt(dc, br, tr_ref("Data de Modificação"), &f[2], rf(ww * 0.62, 22.0, ww - 10.0, HEAD));
     let rows = ((hh - HEAD) / ROW) as usize + 1;
     for i in 0..rows {
         let y = HEAD + i as f32 * ROW;
@@ -380,7 +380,7 @@ unsafe fn draw_window(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, sn: &S
     }
     if sn.items.is_empty() && front {
         br.SetColor(&col(0.0, 0.0, 0.0, 0.5));
-        txt(dc, br, &tr("Pasta vazia"), &f[3], rf(0.0, hh / 2.0 - 10.0, ww, hh / 2.0 + 10.0));
+        txt(dc, br, tr_ref("Pasta vazia"), &f[3], rf(0.0, hh / 2.0 - 10.0, ww, hh / 2.0 + 10.0));
     }
     dc.PopAxisAlignedClip();
     dc.SetTransform(&old);

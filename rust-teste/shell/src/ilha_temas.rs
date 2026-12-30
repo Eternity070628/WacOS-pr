@@ -148,8 +148,8 @@ unsafe fn tema_mini_(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, r: Rect
 unsafe fn px_temas(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, ca: RectF) {
     let f = fonts();
     let y = ca.top;
-    text(dc, br, &tr("Temas"), &f.val, rf(ca.left, y - 1.0, ca.right, y + 23.0), WHITE);
-    text(dc, br, &tr("O visual do painel da Ilha. Troca na hora."), &f.small, rf(ca.left + largura_texto(&tr("Temas"), &f.val) + 12.0, y + 3.0, ca.right, y + 21.0), GRAY);
+    text(dc, br, comum::tr_ref("Temas"), &f.val, rf(ca.left, y - 1.0, ca.right, y + 23.0), WHITE);
+    text(dc, br, comum::tr_ref("O visual do painel da Ilha. Troca na hora."), &f.small, rf(ca.left + largura_texto(comum::tr_ref("Temas"), &f.val) + 12.0, y + 3.0, ca.right, y + 21.0), GRAY);
     let atual = visual_ilha() as usize;
     let top = y + 34.0;
     let (gap, cols) = (12.0f32, 2usize);

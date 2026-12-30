@@ -1033,7 +1033,7 @@ fn load_apps() {
     found.dedup_by(|a, b| a.lower == b.lower);
     let dir = shell::dir();
     for (exe, name, words) in OWN {
-        if *exe == nomes::EXE_ARCHIVE && shell::setting("arquivador_padrao", "0") != "1" {
+        if *exe == nomes::EXE_ARCHIVE && !shell::setting_is("arquivador_padrao", "0", "1") {
             continue; // o Utilitário de Arquivamento é opcional (Ajustes > Geral > Apps Padrão)
         }
         let exe = format!("{dir}\\{exe}");
@@ -1051,7 +1051,7 @@ fn load_apps() {
     found.retain(|a| a.parsing.to_lowercase() != selfp && a.name != "WacOS");
     // abrir a Calculadora do Windows já abre a nossa (shell::open_calculator): as duas na lista eram a mesma, repetida.
     // Com calculadora_padrao=0 (Apps Padrão) o usuário escolheu a do Windows: as duas ficam
-    if shell::setting("calculadora_padrao", "1") != "0" && std::path::Path::new(&format!("{dir}\\{}", nomes::EXE_CALCULATOR)).exists() {
+    if !shell::setting_is("calculadora_padrao", "1", "0") && std::path::Path::new(&format!("{dir}\\{}", nomes::EXE_CALCULATOR)).exists() {
         found.retain(|a| !a.parsing.to_lowercase().contains("microsoft.windowscalculator"));
     }
     load_learned();
@@ -2195,10 +2195,10 @@ fn rebuild() {
                 res(k, &ans.display, &ans.value, &ans.detail, 0)
             }
         });
-    } else if let Some(c) = (shell::setting("spotlight_conversoes", "0") == "1").then(|| comum::unidades::converte_frase(&st.query)).flatten() {
+    } else if let Some(c) = (shell::setting_is("spotlight_conversoes", "0", "1")).then(|| comum::unidades::converte_frase(&st.query)).flatten() {
         st.calc = c.clone();
         top = Some(res(Kind::Calc, &c, &c, &st.query.clone(), 0));
-    } else if let Some(seg) = (shell::setting("spotlight_timer", "0") == "1").then(|| comum::unidades::timer_frase(&st.query)).flatten() {
+    } else if let Some(seg) = (shell::setting_is("spotlight_timer", "0", "1")).then(|| comum::unidades::timer_frase(&st.query)).flatten() {
         top = Some(res(Kind::Timer, &format!("{} {}", tr("Timer de"), crate::ilha::dur_txt(seg)), &seg.to_string(), "", 0));
     } else {
         let mut best: Option<&Res> = None;
@@ -2439,7 +2439,7 @@ fn colors() -> Pal {
 }
 unsafe fn text(rt: &ID2D1RenderTarget, t: &str, tf: &IDWriteTextFormat, r: RectF, br: &ID2D1SolidColorBrush, c: Cor) {
     br.SetColor(&c);
-    rt.DrawText(&w(t), tf, &r, br, D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+    comum::texto::desenhar(rt, crate::ui::dw(), t, tf, r, br, D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }
 /// nome com o trecho digitado em negrito ("zoom preços"), como no Mac
 unsafe fn name_text(rt: &ID2D1RenderTarget, t: &str, tf: &IDWriteTextFormat, r: RectF, br: &ID2D1SolidColorBrush, c: Cor) {
@@ -4347,7 +4347,7 @@ fn hide_app(rowi: i32) {
 }
 fn apps_menu(h: HWND, l: LPARAM) {
     let st = s();
-    let sem_sis = shell::setting("launchpad_sem_sistema", "1") == "1";
+    let sem_sis = shell::setting_is("launchpad_sem_sistema", "1", "1");
     let mut items = vec![
         MItem::new(tr(if st.edit { "Concluir Edição" } else { "Editar Apps" }), 1).disabled(!st.edit && !can_arrange()),
         MItem::new(tr("Organizar por Nome"), 2).disabled(shell::setting("apps_ordem", "").is_empty()),
@@ -4615,7 +4615,7 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w: WPARAM, mut l: LPARAM) -> LR
                     let gen = GEN.load(Ordering::Relaxed);
                     let q2 = q.clone();
                     std::thread::spawn(move || search_files(gen, q2));
-                    if !q.is_empty() && shell::setting("spotlight_google", "1") == "1" {
+                    if !q.is_empty() && shell::setting_is("spotlight_google", "1", "1") {
                         std::thread::spawn(move || fetch_suggestions(gen, q));
                     }
                 }

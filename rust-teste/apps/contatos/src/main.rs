@@ -271,7 +271,7 @@ fn paint_golden() {
         }
     }
     match &c {
-        None => text(&tr("Nenhum Cartão Selecionado"), tf!(center), rf(x0, 0.0, sz.width, sz.height), white2),
+        None => text(tr_ref("Nenhum Cartão Selecionado"), tf!(center), rf(x0, 0.0, sz.width, sz.height), white2),
         Some(c) => {
             push_clip(rf(x0, bar(), sz.width, sz.height));
             let y0 = -a().dscroll;
@@ -305,7 +305,7 @@ fn paint_golden() {
             {
                 let h = 92.0;
                 fill(rf(l, y, r, y + h), card, 10.0);
-                text(&tr("Notas"), tf!(small_l), rf(l + 12.0, y + 8.0, r - 12.0, y + 22.0), white2);
+                text(tr_ref("Notas"), tf!(small_l), rf(l + 12.0, y + 8.0, r - 12.0, y + 22.0), white2);
                 let vr = rf(l + 12.0, y + 24.0, r - 12.0, y + h - 6.0);
                 let empty = c.f[F_NOTES].is_empty();
                 let nt = if empty { tr("adicionar") } else { c.f[F_NOTES].clone() };
@@ -373,7 +373,7 @@ fn paint_golden() {
         }
         pop_clip();
         if a().c.is_empty() {
-            text(&tr("Nenhum Contato"), tf!(center), rf(0.0, G_LIST, sbw, sz.height * 0.6), gray);
+            text(tr_ref("Nenhum Contato"), tf!(center), rf(0.0, G_LIST, sbw, sz.height * 0.6), gray);
         }
     } else {
         // sem a barra lateral, o botão abre o canto: com os três botões à esquerda (faixa de 79 pt) ficava a 114; com
@@ -435,10 +435,10 @@ fn paint() {
     }
     pop_clip();
     if a().c.is_empty() {
-        text(&tr("Nenhum Contato"), tf!(center), rf(0.0, SEARCH, SB, sz.height * 0.6), gray);
+        text(tr_ref("Nenhum Contato"), tf!(center), rf(0.0, SEARCH, SB, sz.height * 0.6), gray);
     }
     let Some(c) = find(a().sel).cloned() else {
-        text(&tr("Nenhum Cartão Selecionado"), tf!(value), rf(SB, 0.0, sz.width, sz.height), gray);
+        text(tr_ref("Nenhum Cartão Selecionado"), tf!(value), rf(SB, 0.0, sz.width, sz.height), gray);
         end_paint();
         return;
     };

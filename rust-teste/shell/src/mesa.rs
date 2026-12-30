@@ -317,13 +317,13 @@ fn ler_medidas() -> bool {
     mudou
 }
 fn livre() -> bool {
-    shell::setting("mesa_grade", "0") != "1"
+    !shell::setting_is("mesa_grade", "0", "1")
 }
 fn icones_on() -> bool {
-    if shell::setting("mesa_icones", "1") == "0" {
+    if shell::setting_is("mesa_icones", "1", "0") {
         return false;
     }
-    if crate::palco::on() && shell::setting("palco_mesa_icones", "1") == "0" && !crate::revelar::active() {
+    if crate::palco::on() && shell::setting_is("palco_mesa_icones", "1", "0") && !crate::revelar::active() {
         return false;
     }
     true
@@ -2045,8 +2045,8 @@ static DISCOS_AJ: AtomicI32 = AtomicI32::new(-1);
 /// bit 1: discos internos, bit 2: externos
 fn discos_aj() -> i32 {
     // System 1 sem Dock: o disco do sistema na mesa, como o disquete do Mac de 1984 (é por ele que se abre o Finder)
-    let s1 = liquid::system1_ajuste() && shell::setting("system1_dock", "0") != "1";
-    (shell::setting("mesa_discos_internos", "0") == "1" || s1) as i32 | ((shell::setting("mesa_discos_externos", "0") == "1") as i32) << 1
+    let s1 = liquid::system1_ajuste() && !shell::setting_is("system1_dock", "0", "1");
+    (shell::setting_is("mesa_discos_internos", "0", "1") || s1) as i32 | ((shell::setting_is("mesa_discos_externos", "0", "1")) as i32) << 1
 }
 /// disco "fixo" que na verdade está na USB, no Thunderbolt/1394 ou num cartão (o HD externo aparece como DRIVE_FIXED)
 fn disco_na_usb(raiz: &str) -> bool {
@@ -2237,7 +2237,7 @@ pub fn nome_na_mesa(path: &str, fname: &str) -> String {
     fname.to_string()
 }
 pub fn show_hidden() -> bool {
-    shell::setting("mesa_ocultos", "0") == "1"
+    shell::setting_is("mesa_ocultos", "0", "1")
 }
 pub fn toggle_hidden() {
     shell::set_setting("mesa_ocultos", if show_hidden() { "0" } else { "1" });
@@ -2397,7 +2397,7 @@ fn reload() {
         .collect();
     st.items.splice(0..0, discos);
     old.clear();
-    st.stacks = shell::setting("mesa_pilhas", "0") == "1";
+    st.stacks = shell::setting_is("mesa_pilhas", "0", "1");
     build_stacks();
     if !st.edit.0.is_null() {
         st.edit_idx = st.items.iter().position(|i| i.key == st.edit_key).map_or(-1, |i| i as i32);
@@ -2748,7 +2748,7 @@ unsafe fn draw_icons_in(rt: &ID2D1RenderTarget, clip: Option<RECT>) {
 /// Ajustes > Mesa > "Nome escuro em papel de parede claro": desligado, o nome fica sempre branco com a sombra, como
 /// no Finder do Mac (que não troca a cor do nome)
 fn nome_escuro() -> bool {
-    shell::setting("mesa_nome_escuro", "1") != "0"
+    !shell::setting_is("mesa_nome_escuro", "1", "0")
 }
 static NOME_ESCURO: AtomicU8 = AtomicU8::new(2); // 2: ainda não lido
 fn label_on_light(lb: &D2D_RECT_F) -> bool {
@@ -4101,7 +4101,7 @@ fn background_menu(h: HWND, screen: POINT) {
     items.push(MItem::new(tr("Configurações de Tela…"), 11));
     // issue #453: o Gerenciador de Tarefas do clique direito na barra do Windows (aqui, o Monitor de Atividade)
     // monitor_padrao=0 (Apps Padrão): o do Windows
-    items.push(MItem::new(tr(if shell::setting("monitor_padrao", "1") == "0" { "Gerenciador de Tarefas" } else { "Monitor de Atividade" }), 18).shortcut("Ctrl+Shift+Esc"));
+    items.push(MItem::new(tr(if shell::setting_is("monitor_padrao", "1", "0") { "Gerenciador de Tarefas" } else { "Monitor de Atividade" }), 18).shortcut("Ctrl+Shift+Esc"));
     items.push(MItem::new(tr("Personalizar…"), 12));
     items.push(MItem::sep());
     items.push(MItem::new(tr("Mais Opções do Windows…"), 10));
@@ -5050,7 +5050,7 @@ fn tick() {
     let fundo = opt == "fundo" || opt.is_empty();
     let mut want0 = opt == "0" && !fundo;
     let ex = explorer_progman();
-    let peco = pecofence_precisa_explorer(fundo && shell::setting("pecofence_compat", "0") == "1", ex);
+    let peco = pecofence_precisa_explorer(fundo && shell::setting_is("pecofence_compat", "0", "1"), ex);
     let fundo = fundo && !peco; // PR #293: o PecoFence coberto pede a mesa do Explorador
     FUNDO.store(fundo, Ordering::Relaxed);
     let now = unsafe { GetTickCount() };
@@ -5706,7 +5706,7 @@ pub fn settings_changed() {
     if NOME_ESCURO.swap(ne, Ordering::Relaxed) != ne && primary().is_some() {
         redraw();
     }
-    if (shell::setting("mesa_pilhas", "0") == "1") != st.stacks && primary().is_some() {
+    if (shell::setting_is("mesa_pilhas", "0", "1")) != st.stacks && primary().is_some() {
         st.open_stacks.clear();
         for it in st.items.iter_mut() {
             (it.col, it.row) = (-1, -1);
@@ -5762,7 +5762,7 @@ pub fn win_key(vk: u16) {
     match vk as u8 as char {
         'E' => {
             let finder = format!("{}\\{}", shell::dir(), nomes::EXE_FINDER);
-            let usa = shell::setting("finder_padrao", "1") == "1" && std::path::Path::new(&finder).exists();
+            let usa = shell::setting_is("finder_padrao", "1", "1") && std::path::Path::new(&finder).exists();
             if !usa && !standalone() {
                 shell::abrir(Some("open"), "explorer.exe", "", "", SW_SHOWNORMAL);
                 return;

@@ -490,13 +490,7 @@ fn sc() -> f32 {
     }
 }
 fn altura_texto(t: &str, f: &IDWriteTextFormat, w_: f32) -> f32 {
-    unsafe {
-        ui::dw().CreateTextLayout(&w(t), f, w_, 10000.0).ok().and_then(|l| {
-            let mut m = DWRITE_TEXT_METRICS::default();
-            l.GetMetrics(&mut m).ok().map(|_| m.height)
-        })
-    }
-    .unwrap_or(0.0)
+    comum::texto::medidas(ui::dw(), f, t, w_, 10000.0).map_or(0.0, |m| m.height)
 }
 /// u em [0,1): rosa, roxo, azul, ciano, laranja e de volta ao rosa
 fn cor_da_volta(u: f32) -> Cor {
@@ -721,7 +715,7 @@ fn tfs() -> (IDWriteTextFormat, IDWriteTextFormat) {
         .clone()
 }
 unsafe fn txt(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, t: &str, tf: &IDWriteTextFormat, r: RectF) {
-    dc.DrawText(&w(t), tf, &r, br, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, DWRITE_MEASURING_MODE_NATURAL); // emoji colorido
+    comum::texto::desenhar(dc, crate::ui::dw(), t, tf, r, br, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT); // emoji colorido
 }
 fn paint() {
     let st = s();
@@ -1531,7 +1525,7 @@ fn foto_conteudo(h: f32) {
             if st.entrada {
                 br.SetColor(&if dark { col(1.0, 1.0, 1.0, 0.38) } else { col(0.0, 0.0, 0.0, 0.35) });
                 let ah = altura_texto("M", &tf_a, text_w);
-                txt(&dc, &br, &tr("Pergunte à Siri…"), &tf_a, rf(x, (h - ah) / 2.0, x + text_w, (h + ah) / 2.0 + 4.0));
+                txt(&dc, &br, tr_ref("Pergunte à Siri…"), &tf_a, rf(x, (h - ah) / 2.0, x + text_w, (h + ah) / 2.0 + 4.0));
             } else {
                 let qh = altura_texto(&st.q, &tf_q, text_w);
                 br.SetColor(&if dark { col(1.0, 1.0, 1.0, 0.55) } else { col(0.0, 0.0, 0.0, 0.5) });

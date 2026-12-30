@@ -203,7 +203,7 @@ unsafe fn draw_claude(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, b: Rec
                 if cl.janela_fim_ms > 0 && falta > 0 {
                     text(dc, br, &format!("{} {}", tr("zera em"), claude_falta(falta)), &f.small, caixa(42.0), CLAUDE_COR);
                 } else {
-                    text(dc, br, &tr("nenhuma aberta"), &f.small, caixa(42.0), GRAY2);
+                    text(dc, br, comum::tr_ref("nenhuma aberta"), &f.small, caixa(42.0), GRAY2);
                 }
             }
             _ => text(dc, br, &custo, &f.small, caixa(30.0), GRAY),

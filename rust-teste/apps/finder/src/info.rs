@@ -721,7 +721,7 @@ unsafe fn paint(inf: &mut Info, rt: &ID2D1RenderTarget) {
         tx += 13.0 + lw + 10.0;
     }
     if !any {
-        txt(rt, &b, &tr("Adicionar Etiquetas…"), &t_small, rf(tag_field.left + 8.0, y + 4.0, tag_field.right - 6.0, y + 20.0), text2);
+        txt(rt, &b, tr_ref("Adicionar Etiquetas…"), &t_small, rf(tag_field.left + 8.0, y + 4.0, tag_field.right - 6.0, y + 20.0), text2);
     }
     y += 34.0;
     // seções
@@ -774,13 +774,13 @@ unsafe fn paint(inf: &mut Info, rt: &ID2D1RenderTarget) {
                 if !inf.dir {
                     checkbox(rt, &b, label_x(), yy + 8.0, inf.read_only, true, dark);
                     inf.locked_hit = rf(label_x() - 2.0, yy, label_x() + 90.0, yy + 16.0);
-                    txt(rt, &b, &tr("Bloqueado"), &t_small, rf(label_x() + 20.0, yy + 1.0, ww - PAD, yy + 17.0), text_c);
+                    txt(rt, &b, tr_ref("Bloqueado"), &t_small, rf(label_x() + 20.0, yy + 1.0, ww - PAD, yy + 17.0), text_c);
                     yy += 22.0;
                 }
                 // Oculto: o atributo do Windows (a caixa "Hidden" da janela Propriedades que este painel substitui)
                 checkbox(rt, &b, label_x(), yy + 8.0, inf.hidden, true, dark);
                 inf.hidden_hit = rf(label_x() - 2.0, yy, label_x() + 90.0, yy + 16.0);
-                txt(rt, &b, &tr("Oculto"), &t_small, rf(label_x() + 20.0, yy + 1.0, ww - PAD, yy + 17.0), text_c);
+                txt(rt, &b, tr_ref("Oculto"), &t_small, rf(label_x() + 20.0, yy + 1.0, ww - PAD, yy + 17.0), text_c);
             }
             S_MORE => {
                 row(&tr("Última abertura:"), &inf.accessed, yy);
@@ -791,7 +791,7 @@ unsafe fn paint(inf: &mut Info, rt: &ID2D1RenderTarget) {
                 rt.FillRoundedRectangle(&rr(f, 5.0, 5.0), &b);
                 txt(rt, &b, &inf.name, &t_small, rf(f.left + 7.0, yy + 4.0, f.right - 6.0, yy + 20.0), text_c);
                 checkbox(rt, &b, PAD, yy + 37.0, false, false, dark);
-                txt(rt, &b, &tr("Ocultar extensão"), &t_small, rf(PAD + 20.0, yy + 29.0, ww - PAD, yy + 45.0), text2);
+                txt(rt, &b, tr_ref("Ocultar extensão"), &t_small, rf(PAD + 20.0, yy + 29.0, ww - PAD, yy + 45.0), text2);
             }
             S_COMMENTS => {
                 b.SetColor(&if dark { col(1.0, 1.0, 1.0, 0.07) } else { col(1.0, 1.0, 1.0, 1.0) });
@@ -823,8 +823,8 @@ unsafe fn paint(inf: &mut Info, rt: &ID2D1RenderTarget) {
                 rt.DrawRoundedRectangle(&rr(inflate(bx, -0.5), 3.5, 3.5), &b, 1.0, None);
                 let colx = PAD + (ww - 2.0 * PAD) * 0.44; // coluna do privilégio cabe "Leitura e Gravação"
                 let th = fmt(11.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING);
-                txt(rt, &b, &tr("Nome"), &th, rf(PAD + 8.0, ty + 3.0, colx - 4.0, ty + 18.0), text2);
-                txt(rt, &b, &tr("Privilégio"), &th, rf(colx + 6.0, ty + 3.0, ww - PAD - 4.0, ty + 18.0), text2);
+                txt(rt, &b, tr_ref("Nome"), &th, rf(PAD + 8.0, ty + 3.0, colx - 4.0, ty + 18.0), text2);
+                txt(rt, &b, tr_ref("Privilégio"), &th, rf(colx + 6.0, ty + 3.0, ww - PAD - 4.0, ty + 18.0), text2);
                 b.SetColor(&line_c);
                 rt.DrawLine(pt(PAD, ty + 20.5), pt(ww - PAD, ty + 20.5), &b, 1.0, None);
                 rt.DrawLine(pt(colx + 0.5, ty + 3.0), pt(colx + 0.5, bx.bottom - 3.0), &b, 1.0, None);

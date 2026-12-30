@@ -50,16 +50,16 @@ fn paint() {
     clear(fundo);
     let t = fmt_wa(13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING);
     let n = fmt_wa(13.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING);
-    text(&tr("Kit de componentes"), &fmt_wa(16.0, DWRITE_FONT_WEIGHT_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING), rf(24.0, 18.0, 400.0, 44.0), tinta);
+    text(tr_ref("Kit de componentes"), &fmt_wa(16.0, DWRITE_FONT_WEIGHT_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING), rf(24.0, 18.0, 400.0, 44.0), tinta);
     for (i, (nome, papel)) in BTNS.iter().enumerate() {
         Botao::novo(r_botao(i), &tr(nome), *papel).hover(a().hover == i as i32).ativo(i != 3).desenhar();
     }
-    text(&tr("Interruptor"), &n, rf(270.0, 62.0, 404.0, 88.0), tinta);
+    text(tr_ref("Interruptor"), &n, rf(270.0, 62.0, 404.0, 88.0), tinta);
     kit::interruptor(r_interruptor(), a().ligado, true);
     kit::caixa(r_caixa(), a().caixa, true);
-    text(&tr("Caixa de seleção"), &n, rf(246.0, 100.0, 404.0, 124.0), tinta);
+    text(tr_ref("Caixa de seleção"), &n, rf(246.0, 100.0, 404.0, 124.0), tinta);
     a().segs = kit::segmentos(1, r_seg(), &["Dia", "Semana", "Mês"], a().seg);
-    text(&tr("Progresso (clique)"), &t, rf(204.0, 176.0, 404.0, 198.0), tinta);
+    text(tr_ref("Progresso (clique)"), &t, rf(204.0, 176.0, 404.0, 198.0), tinta);
     kit::progresso(r_prog(), a().prog);
     kit::campo_busca(rf(204.0, 216.0, 404.0, 242.0), "", &tr("Buscar"), false);
     kit::cartao(rf(24.0, 250.0, 404.0, 282.0), 10.0);

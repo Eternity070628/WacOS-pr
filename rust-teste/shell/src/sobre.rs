@@ -320,8 +320,8 @@ unsafe fn paint_leopard(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush) {
     dc.FillRoundedRectangle(&comum::rr(rf(0.0, 0.0, W, h), r, r), br);
     leopard::metal(&rt, rf(0.0, 0.0, W, 22.0), st.active, false, true, r);
     let c = DWRITE_TEXT_ALIGNMENT_CENTER;
-    text(dc, br, &tr("Sobre Este Mac"), 13.0, DWRITE_FONT_WEIGHT_NORMAL, c, rf(70.0, 1.0, W - 70.0, 22.0), col(1.0, 1.0, 1.0, 0.5), false, false);
-    text(dc, br, &tr("Sobre Este Mac"), 13.0, DWRITE_FONT_WEIGHT_NORMAL, c, rf(70.0, 0.0, W - 70.0, 21.0), col(0.0, 0.0, 0.0, if st.active { 0.80 } else { 0.45 }), false, false);
+    text(dc, br, tr_ref("Sobre Este Mac"), 13.0, DWRITE_FONT_WEIGHT_NORMAL, c, rf(70.0, 1.0, W - 70.0, 22.0), col(1.0, 1.0, 1.0, 0.5), false, false);
+    text(dc, br, tr_ref("Sobre Este Mac"), 13.0, DWRITE_FONT_WEIGHT_NORMAL, c, rf(70.0, 0.0, W - 70.0, 21.0), col(0.0, 0.0, 0.0, if st.active { 0.80 } else { 0.45 }), false, false);
     br.SetColor(&col(0.0, 0.0, 0.0, 0.45));
     dc.DrawRoundedRectangle(&comum::rr(rf(0.5, 0.5, W - 0.5, h - 0.5), r - 0.5, r - 0.5), br, 1.0, None);
     // só o fechar aceso (gel); minimizar e ampliar apagados
@@ -345,7 +345,7 @@ unsafe fn paint_leopard(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush) {
     }
     let (ink, gray) = (col(0.0, 0.0, 0.0, 0.88), col(0.0, 0.0, 0.0, 0.55));
     text(dc, br, "Mac OS X", 27.0, DWRITE_FONT_WEIGHT_LIGHT, c, rf(0.0, 124.0, W, 158.0), col(0.25, 0.25, 0.26, 1.0), false, false);
-    text(dc, br, &tr("Versão 10.5.8"), 11.0, DWRITE_FONT_WEIGHT_NORMAL, c, rf(0.0, 158.0, W, 174.0), gray, false, false);
+    text(dc, br, tr_ref("Versão 10.5.8"), 11.0, DWRITE_FONT_WEIGHT_NORMAL, c, rf(0.0, 158.0, W, 174.0), gray, false, false);
     let pill = |t: &str, top: f32, id: i32| -> RectF {
         let bw = (tw(11.0, t) + 30.0).ceil();
         let out = rf((W - bw) / 2.0, top, (W + bw) / 2.0, top + 19.0);
@@ -361,8 +361,8 @@ unsafe fn paint_leopard(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush) {
         text(dc, br, b, 11.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING, rf(120.0, cy - 8.0, W - 10.0, cy + 8.0), ink, false, false);
     }
     st.btn = pill(&tr("Mais Informações…"), 300.0, 1);
-    text(dc, br, &tr("™ e © 1983-2009 Apple Inc."), 10.0, DWRITE_FONT_WEIGHT_NORMAL, c, rf(0.0, 344.0, W, 358.0), gray, false, false);
-    text(dc, br, &tr("Todos os direitos reservados."), 10.0, DWRITE_FONT_WEIGHT_NORMAL, c, rf(0.0, 358.0, W, 372.0), gray, false, false);
+    text(dc, br, tr_ref("™ e © 1983-2009 Apple Inc."), 10.0, DWRITE_FONT_WEIGHT_NORMAL, c, rf(0.0, 344.0, W, 358.0), gray, false, false);
+    text(dc, br, tr_ref("Todos os direitos reservados."), 10.0, DWRITE_FONT_WEIGHT_NORMAL, c, rf(0.0, 358.0, W, 372.0), gray, false, false);
 }
 unsafe fn paint_on(dc: &ID2D1DeviceContext) {
     let st = s();
@@ -486,8 +486,8 @@ unsafe fn paint_on(dc: &ID2D1DeviceContext) {
     let rw = tw(11.0, &regt);
     st.reg = rf((W - rw) / 2.0 - 2.0, reg_cy - 8.0, (W + rw) / 2.0 + 2.0, reg_cy + 8.0);
     text(dc, &br, &regt, 11.0, DWRITE_FONT_WEIGHT_NORMAL, c, rf(0.0, reg_cy - 8.0, W, reg_cy + 8.0), if st.hover == 2 { text1 } else { text2 }, true, false);
-    text(dc, &br, &tr("™ e © 1983-2025 Apple Inc."), 11.0, DWRITE_FONT_WEIGHT_NORMAL, c, rf(0.0, tm_cy - 8.0, W, tm_cy + 8.0), text2, false, false);
-    text(dc, &br, &tr("Todos os direitos reservados."), 11.0, DWRITE_FONT_WEIGHT_NORMAL, c, rf(0.0, rights_cy - 8.0, W, rights_cy + 8.0), text2, false, false);
+    text(dc, &br, tr_ref("™ e © 1983-2025 Apple Inc."), 11.0, DWRITE_FONT_WEIGHT_NORMAL, c, rf(0.0, tm_cy - 8.0, W, tm_cy + 8.0), text2, false, false);
+    text(dc, &br, tr_ref("Todos os direitos reservados."), 11.0, DWRITE_FONT_WEIGHT_NORMAL, c, rf(0.0, rights_cy - 8.0, W, rights_cy + 8.0), text2, false, false);
 }
 fn paint() {
     let st = s();

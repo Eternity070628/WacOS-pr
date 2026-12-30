@@ -902,7 +902,7 @@ unsafe fn desenha(rt: &ID2D1RenderTarget, p: &Pal) {
     simb(rt, "magnifyingglass", rf(20.0, CAMPO_H / 2.0 - 11.0, 42.0, CAMPO_H / 2.0 + 11.0), &br, p.texto2);
     let campo = rf(54.0, 0.0, PW - 20.0, CAMPO_H);
     if st.busca.is_empty() {
-        txt(rt, &tr("Buscar no histórico"), &tf[0], campo, &br, p.texto2);
+        txt(rt, tr_ref("Buscar no histórico"), &tf[0], campo, &br, p.texto2);
         br.SetColor(&p.sel);
         rt.FillRectangle(&rf(campo.left, CAMPO_H / 2.0 - 12.0, campo.left + 2.0, CAMPO_H / 2.0 + 12.0), &br);
     } else {

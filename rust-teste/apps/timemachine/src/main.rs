@@ -200,12 +200,12 @@ fn paint() {
     let tf = a.tf.clone();
     text("Time Machine", &tf[0], rf(x, 34.0, w_, 70.0), txt);
     if a.cfg.is_none() {
-        text(&tr("O Histórico de Arquivos do Windows não está disponível neste computador."), &tf[1], rf(x, 80.0, w_, 110.0), gray);
+        text(tr_ref("O Histórico de Arquivos do Windows não está disponível neste computador."), &tf[1], rf(x, 80.0, w_, 110.0), gray);
         end_paint();
         return;
     }
     if !a.has_config {
-        text(&tr("Os backups ainda não foram configurados."), &tf[1], rf(x, 80.0, w_, 110.0), gray);
+        text(tr_ref("Os backups ainda não foram configurados."), &tf[1], rf(x, 80.0, w_, 110.0), gray);
         button(rf(x, 124.0, x + 220.0, 156.0), &tr("Escolher Disco de Backup…"), H::Disk, true, dark);
         if !a.msg.is_empty() {
             text(&a.msg, &tf[4], rf(x, 170.0, w_, 190.0), rgb(255, 69, 58, 1.0));
@@ -218,7 +218,7 @@ fn paint() {
     fill(sw, if on { rgb(48, 209, 88, 1.0) } else if dark { rgb(72, 72, 74, 1.0) } else { rgb(209, 209, 214, 1.0) }, 14.0);
     circle(pt(if on { sw.right - 14.0 } else { sw.left + 14.0 }, (sw.top + sw.bottom) / 2.0), 12.0, rgb(255, 255, 255, 1.0), true, 1.5);
     a.hits.push((H::Toggle, sw));
-    text(&tr("Fazer backup automaticamente"), &tf[1], rf(x, 80.0, w_ - 60.0, 108.0), txt);
+    text(tr_ref("Fazer backup automaticamente"), &tf[1], rf(x, 80.0, w_ - 60.0, 108.0), txt);
     let mut y = 126.0;
     let mut row = |label: &str, value: &str| {
         fill(rf(x, y - 6.0, w_, y - 5.0), linha, 0.0);

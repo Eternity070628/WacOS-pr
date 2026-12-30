@@ -318,8 +318,8 @@ pub(crate) fn brilho_maximo(maximo: bool) {
 
 fn no_maximo() -> bool {
     BRILHO_MAXIMO.load(std::sync::atomic::Ordering::Relaxed)
-        && shell::setting("brilho_mac", "1") == "1"
-        && shell::setting("aviso_volume_fora", "1") != "0"
+        && shell::setting_is("brilho_mac", "1", "1")
+        && !shell::setting_is("aviso_volume_fora", "1", "0")
 }
 
 static OSD_ATE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -364,7 +364,7 @@ fn aviso_win10(r: RECT, m: RECT, k: i32) -> bool {
 /// Windows 10: minimiza o aviso de volume/brilho do explorer já na partida, se ele já existe (os nossos avisos o
 /// substituem); assim nem a primeira tecla de brilho o mostra. Minimizado, o Windows não o mostra mais
 pub(crate) fn minimiza_osd_win10() {
-    if comum::squircle::win11() || shell::setting("aviso_volume_fora", "1") == "0" {
+    if comum::squircle::win11() || shell::setting_is("aviso_volume_fora", "1", "0") {
         return;
     }
     unsafe {
@@ -902,7 +902,7 @@ unsafe fn sym(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, name: &str, r:
 }
 unsafe fn text(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, t: &str, r: RectF, tf: &IDWriteTextFormat, c: Cor) {
     br.SetColor(&c);
-    dc.DrawText(&w(t), tf, &r, br, D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+    comum::texto::desenhar(dc, crate::ui::dw(), t, tf, r, br, D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }
 fn tfs() -> &'static [IDWriteTextFormat; 4] {
     s().tf.get_or_insert_with(|| {
@@ -1148,7 +1148,7 @@ unsafe fn paint_menu_on(dc: &ID2D1DeviceContext, fade: f32) {
     st.hits.clear();
     let tx = 14.0;
     let ty = if seq_lay() { 9.7 } else { 8.0 };
-    text(dc, &br, &tr("Som"), rf(tx, ty, mw_ - 14.0, ty + 24.0), &tf[0], p.text);
+    text(dc, &br, tr_ref("Som"), rf(tx, ty, mw_ - 14.0, ty + 24.0), &tf[0], p.text);
     let hf = &tf[1];
     // Sequoia: os títulos das seções e as linhas com as cores dos menus do Wi-Fi e do Foco
     let (cor_tit, cor_sep) = if seq_lay() { (col(p.text.r, p.text.g, p.text.b, p.text.a * 0.70), if dark { col(1.0, 1.0, 1.0, 0.19) } else { col(0.0, 0.0, 0.0, 0.125) }) } else { (p.text2, p.sep) };
@@ -1166,7 +1166,7 @@ unsafe fn paint_menu_on(dc: &ID2D1DeviceContext, fade: f32) {
     };
     sep(sep1(), sx);
     let hc = sep1() + hdr_dy();
-    text(dc, &br, &tr("Saída"), rf(tx, hc - 10.0, mw_ - 14.0, hc + 10.0), hf, cor_tit);
+    text(dc, &br, tr_ref("Saída"), rf(tx, hc - 10.0, mw_ - 14.0, hc + 10.0), hf, cor_tit);
     for (i, o) in st.outs.iter().enumerate() {
         let y = ROWS_Y() + ROW_H * i as f32;
         let cy = y + ROW_H / 2.0;
@@ -1188,7 +1188,7 @@ unsafe fn paint_menu_on(dc: &ID2D1DeviceContext, fade: f32) {
         // Entrada (com Alt): o separador, o título e uma linha por microfone, como a "Saída"
         let y0 = ins_y();
         sep(y0, sx);
-        text(dc, &br, &tr("Entrada"), rf(tx, y0 + hdr_dy() - 10.0, mw_ - 14.0, y0 + hdr_dy() + 10.0), hf, cor_tit);
+        text(dc, &br, tr_ref("Entrada"), rf(tx, y0 + hdr_dy() - 10.0, mw_ - 14.0, y0 + hdr_dy() + 10.0), hf, cor_tit);
         for (i, o) in st.ins.iter().enumerate() {
             let y = y0 + rows_dy() + ROW_H * i as f32;
             let cy = y + ROW_H / 2.0;
@@ -1213,7 +1213,7 @@ unsafe fn paint_menu_on(dc: &ID2D1DeviceContext, fade: f32) {
         // Apps: um controle de volume para cada app que está tocando som
         // Sequoia: o título e as linhas com o mesmo espaço depois do separador que "Saída" e "Entrada"
         let hc = s2 + if seq_lay() { hdr_dy() } else { 13.0 };
-        text(dc, &br, &tr("Apps"), rf(tx, hc - 10.0, mw_ - 14.0, hc + 10.0), hf, cor_tit);
+        text(dc, &br, tr_ref("Apps"), rf(tx, hc - 10.0, mw_ - 14.0, hc + 10.0), hf, cor_tit);
         for (i, a) in st.apps.iter().enumerate() {
             let y = s2 + apps_dy() + APP_H * i as f32;
             let cy = y + APP_H / 2.0;
@@ -1240,7 +1240,7 @@ unsafe fn paint_menu_on(dc: &ID2D1DeviceContext, fade: f32) {
         br.SetColor(&p.hover);
         dc.FillRoundedRectangle(&rr(set, 6.0, 6.0), &br);
     }
-    text(dc, &br, &tr("Ajustes de Som…"), rf(14.0, set.top, mw_ - 14.0, set.bottom), &tf[2], p.text);
+    text(dc, &br, tr_ref("Ajustes de Som…"), rf(14.0, set.top, mw_ - 14.0, set.bottom), &tf[2], p.text);
     st.hits.push((HitId::Settings, set));
     dc.PopLayer();
 }
@@ -1632,7 +1632,7 @@ unsafe fn paint_hud_on(dc: &ID2D1DeviceContext, fade: f32, scale: f32, cx: f32, 
         liquid::rim0(&rt, all, r, dark);
         let ink = if dark { col(1.0, 1.0, 1.0, 0.95) } else { col(0.0, 0.0, 0.0, 0.82) };
         let ink2 = if dark { col(1.0, 1.0, 1.0, 0.75) } else { col(0.0, 0.0, 0.0, 0.55) };
-        text(dc, &br, &tr("Tela"), rf(12.0, 5.0, ww - 12.0, 21.0), &tfs()[3], ink);
+        text(dc, &br, tr_ref("Tela"), rf(12.0, 5.0, ww - 12.0, 21.0), &tfs()[3], ink);
         let (tl, tr_, ty) = (30.0, ww - 32.0, 30.0);
         sym(dc, &br, "sun.min", rf(11.0, ty - 6.0, 24.0, ty + 6.0), ink2);
         sym(dc, &br, "sun.max", rf(tr_ + 6.0, ty - 7.0, tr_ + 20.0, ty + 7.0), ink2);
@@ -1916,7 +1916,7 @@ unsafe extern "system" fn hud_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LR
             // mesmo caminho. A Ilha usa a mesma janela e o mesmo timer. A janela é mais longa que a do volume: o evento
             // do WMI pode chegar antes de o aviso do Windows abrir
             esconde_osd_windows_por(OSD_BRILHO_MS);
-            if ilha::on() && shell::setting("ilha_volume", "1") != "0" {
+            if ilha::on() && !shell::setting_is("ilha_volume", "1", "0") {
                 ilha::brilho(pct);
                 return LRESULT(0);
             }
@@ -1957,7 +1957,7 @@ unsafe extern "system" fn hud_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LR
             if central::is_open() {
                 return LRESULT(0); // o controle de som da Central de Controle sendo arrastado
             }
-            if shell::setting("aviso_volume_fora", "1") == "0" {
+            if shell::setting_is("aviso_volume_fora", "1", "0") {
                 return LRESULT(0);
             }
             esconde_osd_windows();
@@ -2124,7 +2124,7 @@ pub fn key(vk: u32, fine: bool) {
     }
     // Discord (judah1232, Windows 26H2): mesmo com a tecla engolida pelo gancho, o aviso de volume do Windows aparecia
     // junto com o nosso. Procura e esconde também aqui, não só no volume mudado por fora.
-    if shell::setting("aviso_volume_fora", "1") != "0" {
+    if !shell::setting_is("aviso_volume_fora", "1", "0") {
         esconde_osd_windows();
     }
     if st.open {

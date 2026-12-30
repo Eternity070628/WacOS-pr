@@ -427,7 +427,7 @@ fn paint_side_golden(sz: (f32, f32), dark: bool, text_c: Cor, gray: Cor, pink: C
     let sb = a().sb;
     fill(rf(0.0, 0.0, sb, sz.1), sidebar_color(), 0.0);
     fill(rf(sb - 0.5, 0.0, sb, sz.1), if dark { rgb(0, 0, 0, 0.5) } else { rgb(0, 0, 0, 0.08) }, 0.0);
-    text(&tr("Biblioteca"), tf("sec"), rf(16.0, 58.0, sb, 74.0), gray);
+    text(tr_ref("Biblioteca"), tf("sec"), rf(16.0, 58.0, sb, 74.0), gray);
     for i in 0..4 {
         let cy = 92.0 + i as f32 * 32.0;
         let r = rf(10.0, cy - 16.0, sb - 10.0, cy + 16.0);
@@ -641,9 +641,9 @@ fn paint() {
         let ca = x + (w_ - x) * 0.45;
         let cb = x + (w_ - x) * 0.68;
         let cd = w_ - 50.0;
-        text(&tr("Título"), tf("small"), rf(ct, y, ca, y + 20.0), gray);
-        text(&tr("Artista"), tf("small"), rf(ca, y, cb, y + 20.0), gray);
-        text(&tr("Álbum"), tf("small"), rf(cb, y, cd, y + 20.0), gray);
+        text(tr_ref("Título"), tf("small"), rf(ct, y, ca, y + 20.0), gray);
+        text(tr_ref("Artista"), tf("small"), rf(ca, y, cb, y + 20.0), gray);
+        text(tr_ref("Álbum"), tf("small"), rf(cb, y, cd, y + 20.0), gray);
         y += 24.0;
         let tocando_i = tocando();
         let rows = a().rows.clone();
@@ -687,7 +687,7 @@ fn paint() {
         return;
     }
     fill(rf(0.0, tb, sb, sz.height), sidebar_color(), 0.0);
-    text(&tr("Biblioteca"), tf("small"), rf(16.0, tb + 12.0, sb, tb + 30.0), gray);
+    text(tr_ref("Biblioteca"), tf("small"), rf(16.0, tb + 12.0, sb, tb + 30.0), gray);
     for i in 0..4 {
         let r = rf(8.0, tb + 36.0 + i as f32 * 32.0, sb - 8.0, tb + 64.0 + i as f32 * 32.0);
         if i as i32 == view {

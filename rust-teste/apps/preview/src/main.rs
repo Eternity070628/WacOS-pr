@@ -1669,7 +1669,7 @@ unsafe fn paint_ocr(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, dark: boo
     br.SetColor(&c2(dark, col(1.0, 1.0, 1.0, 0.10), col(0.0, 0.0, 0.0, 0.10)));
     rt.DrawRoundedRectangle(&rr(rf(area.left + 0.5, area.top + 0.5, area.right - 0.5, area.bottom - 0.5), 13.0, 13.0), br, 1.0, None);
     br.SetColor(&c2(dark, col(1.0, 1.0, 1.0, 0.95), col(0.0, 0.0, 0.0, 0.88)));
-    txt(rt, br, &tr("Texto Detectado"), &a().tf_title, rf(area.left + 18.0, area.top + 12.0, area.right - 48.0, area.top + 34.0), true);
+    txt(rt, br, tr_ref("Texto Detectado"), &a().tf_title, rf(area.left + 18.0, area.top + 12.0, area.right - 48.0, area.top + 34.0), true);
     let f = rf(area.right - 40.0, area.top + 8.0, area.right - 12.0, area.top + 36.0);
     a().ocr_fechar = f;
     if a().pressed == B_FECHA_TEXTO {
@@ -1699,13 +1699,13 @@ unsafe fn paint_ocr(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, dark: boo
         br.SetColor(&col(0.13, 0.66, 0.31, 1.0));
         rt.FillRoundedRectangle(&rr(cp, 7.0, 7.0), br);
         br.SetColor(&col(1.0, 1.0, 1.0, 1.0));
-        txt(rt, br, &tr("Copiado"), &a().tf_thumb, cp, false);
+        txt(rt, br, tr_ref("Copiado"), &a().tf_thumb, cp, false);
     } else {
         let azul = if !a().ocr_ok { 0.35 } else if a().pressed == B_COPIA_TUDO { 0.75 } else { 1.0 };
         br.SetColor(&col(0.04, 0.52, 1.0, azul));
         rt.FillRoundedRectangle(&rr(cp, 7.0, 7.0), br);
         br.SetColor(&col(1.0, 1.0, 1.0, if a().ocr_ok { 1.0 } else { 0.55 }));
-        txt(rt, br, &tr("Copiar Tudo"), &a().tf_thumb, cp, false);
+        txt(rt, br, tr_ref("Copiar Tudo"), &a().tf_thumb, cp, false);
     }
 }
 

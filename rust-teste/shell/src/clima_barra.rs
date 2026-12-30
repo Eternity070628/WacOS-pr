@@ -86,7 +86,7 @@ fn altura() -> f32 {
 /// os símbolos do tempo no painel: coloridos como no macOS (sol amarelo, gotas azuis) ou na cor do texto, à
 /// escolha do usuário nos Ajustes (clima_painel_cor, pedido de 07/12/2026)
 unsafe fn icone(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, code: i32, dia: bool, cx: f32, cy: f32, t: f32, ink: Cor) {
-    if shell::setting("clima_painel_cor", "1") == "0" {
+    if shell::setting_is("clima_painel_cor", "1", "0") {
         widgets::icone_clima(dc, br, code, dia, cx, cy, t, ink);
     } else {
         widgets::icone_clima_cor(dc, br, code, dia, cx, cy, t, ink);
@@ -97,7 +97,7 @@ fn sc() -> f32 {
 }
 unsafe fn text(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, t: &str, r: RectF, tf: &IDWriteTextFormat, c: Cor) {
     br.SetColor(&c);
-    dc.DrawText(&w(t), tf, &r, br, D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+    comum::texto::desenhar(dc, crate::ui::dw(), t, tf, r, br, D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }
 fn layer(dc: &ID2D1DeviceContext, op: f32) {
     let lp = D2D1_LAYER_PARAMETERS1 { contentBounds: rf(-1e7, -1e7, 1e7, 1e7), geometricMask: std::mem::ManuallyDrop::new(None), maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, maskTransform: mat::ident(), opacity: op, opacityBrush: std::mem::ManuallyDrop::new(None), layerOptions: D2D1_LAYER_OPTIONS1_NONE };
@@ -194,7 +194,7 @@ unsafe fn paint_on(dc: &ID2D1DeviceContext, fade: f32) {
         br.SetColor(&p.hover);
         dc.FillRoundedRectangle(&rr(bt, 6.0, 6.0), &br);
     }
-    text(dc, &br, &tr("Abrir o Tempo"), rf(PAD, bt.top, mw - PAD, bt.bottom), &ui::format(13.0, DWRITE_FONT_WEIGHT_MEDIUM, false, left), p.text);
+    text(dc, &br, tr_ref("Abrir o Tempo"), rf(PAD, bt.top, mw - PAD, bt.bottom), &ui::format(13.0, DWRITE_FONT_WEIGHT_MEDIUM, false, left), p.text);
     st.hits.push((Alvo::Abrir, bt));
     dc.PopLayer();
 }
