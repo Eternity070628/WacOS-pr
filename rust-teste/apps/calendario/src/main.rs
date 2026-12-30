@@ -3,6 +3,7 @@
 //! No modo --foto não baixa feriados (nem grava feriados.txt): só usa o que já estiver baixado.
 #![windows_subsystem = "windows"]
 
+mod agenda;
 mod google;
 mod google_dialog;
 mod google_ui;
@@ -118,9 +119,6 @@ fn ev_color(i: i32) -> Cor {
 }
 fn find_cal(id: i32) -> Option<&'static mut Cal> {
     a().cals.iter_mut().find(|c| c.id == id)
-}
-fn cal_on(e: &Ev) -> bool {
-    find_cal(e.cal).map(|c| c.on).unwrap_or(true)
 }
 fn find_ev(id: i32) -> Option<&'static mut Ev> {
     a().ev.iter_mut().find(|e| e.id == id)
@@ -281,10 +279,6 @@ fn week_start(m: i64) -> i64 {
 }
 fn dow_at(col: i32) -> i32 {
     (col + a().first_dow) % 7
-}
-fn on_day(e: &Ev, day: i64) -> bool {
-    let next = add_days(day, 1);
-    e.start < next && (e.end > day || (e.end <= e.start && e.start >= day))
 }
 fn hm(m: i64) -> String {
     let s = from_min(m);
@@ -484,8 +478,11 @@ fn paint_month(sz: (f32, f32), dark: bool, text_c: Cor, gray: Cor, rems: &[RemIt
     hit(13, 0, 0, rf(0.0, tb, 7.0 * cw, tb + WEEKHEAD));
     let today = day_start(now_min());
     let linha = if dark { rgb(255, 255, 255, 0.10) } else { rgb(0, 0, 0, 0.10) };
-    for i in 0..42 {
-        let day = add_days(first, i);
+    let days = agenda::boundaries(first, 42);
+    let mut groups = agenda::group(&days, a(), rems);
+    agenda::sort_month(&mut groups, &a().ev);
+    for (i, group) in groups.iter().enumerate() {
+        let day = days[i];
         let s = from_min(day);
         let (cx, cy) = ((i % 7) as f32, (i / 7) as f32);
         let c = rf(cx * cw, top + cy * ch, (cx + 1.0) * cw, top + (cy + 1.0) * ch);
@@ -513,22 +510,21 @@ fn paint_month(sz: (f32, f32), dark: bool, text_c: Cor, gray: Cor, rems: &[RemIt
         hit(2, -1, day, c);
         let mut y = c.top + 30.0;
         let line_h = 18.0;
-        let mut list: Vec<Ev> = a().ev.iter().filter(|e| on_day(e, day) && cal_on(e)).cloned().collect();
-        list.sort_by(|x, y| if x.all_day != y.all_day { y.all_day.cmp(&x.all_day) } else { x.start.cmp(&y.start) });
-        let rl: Vec<&RemItem> = rems.iter().filter(|r| day_start(r.due) == day).collect();
-        let total = list.len() + rl.len();
+        let total = group.events.len() + group.reminders.len();
         let capacity = ((c.bottom - y - 4.0) / line_h).max(0.0) as usize;
         let lim = capacity.saturating_sub(if total > capacity { 1 } else { 0 });
         let mut shown = 0;
-        for e in &list {
+        for &index in &group.events {
             if shown >= lim {
                 break;
             }
-            ev_pill(e, day, rf(c.left + 4.0, y, c.right - 4.0, y + line_h - 2.0), dark, text_c, true);
+            let e = a().ev[index].clone();
+            ev_pill(&e, day, rf(c.left + 4.0, y, c.right - 4.0, y + line_h - 2.0), dark, text_c, true);
             y += line_h;
             shown += 1;
         }
-        for r in &rl {
+        for &index in &group.reminders {
+            let r = &rems[index];
             if shown >= lim {
                 break;
             }
@@ -548,16 +544,18 @@ fn paint_grid(sz: (f32, f32), dark: bool, text_c: Cor, gray: Cor, rems: &[RemIte
     let cols = if a().view == V_DAY { 1 } else { 7 };
     let first = if a().view == V_DAY { day_start(a().anchor) } else { week_start(a().anchor) };
     let today = day_start(now_min());
+    let days = agenda::boundaries(first, cols);
+    let groups = agenda::group(&days, a(), rems);
     let cw = (sz.0 - LEFTCOL) / cols as f32;
     let linha = if dark { rgb(255, 255, 255, 0.10) } else { rgb(0, 0, 0, 0.10) };
-    for d in 0..cols {
-        let day = add_days(first, d);
+    for (d, group) in groups.iter().enumerate() {
+        let day = days[d];
         let s = from_min(day);
         let h = rf(LEFTCOL + d as f32 * cw, tb, LEFTCOL + (d + 1) as f32 * cw, tb + WEEKHEAD);
         let b = format!("{} {}", weekday_short(s.wDayOfWeek as i32), s.wDay);
         text(&b, tf("headday"), h, if day == today { rgb(255, 59, 48, 1.0) } else { text_c });
         hit(2, -1, day, rf(h.left, tb + WEEKHEAD, h.right, tb + WEEKHEAD + ALLDAY));
-        if let Some(e) = a().ev.iter().find(|e| e.all_day && on_day(e, day) && cal_on(e)).cloned() {
+        if let Some(e) = group.events.iter().find_map(|&i| a().ev.get(i).filter(|e| e.all_day).cloned()) {
             let er = rf(h.left + 2.0, tb + WEEKHEAD + 3.0, h.right - 2.0, tb + WEEKHEAD + ALLDAY - 3.0);
             let c = ev_color(e.color);
             fill(er, if e.id == a().sel_ev { c } else { col(c.r, c.g, c.b, 0.3) }, 4.0);
@@ -578,17 +576,18 @@ fn paint_grid(sz: (f32, f32), dark: bool, text_c: Cor, gray: Cor, rems: &[RemIte
             text(&format!("{hr}:00"), tf("hour"), rf(0.0, y - 9.0, LEFTCOL - 8.0, y + 9.0), gray);
         }
     }
-    for d in 0..cols {
-        let day = add_days(first, d);
+    for (d, group) in groups.iter().enumerate() {
+        let day = days[d];
         let x = LEFTCOL + d as f32 * cw;
         fill(rf(x, top, x + 1.0, sz.1), linha, 0.0);
         hit(2, -1, day, rf(x, top, x + cw, sz.1));
-        for e in a().ev.clone().iter() {
-            if e.all_day || !on_day(e, day) || !cal_on(e) {
+        for &index in &group.events {
+            let e = a().ev[index].clone();
+            if e.all_day {
                 continue;
             }
             let s = e.start.max(day);
-            let en = e.end.max(e.start + 30).min(add_days(day, 1));
+            let en = e.end.max(e.start.saturating_add(30)).min(days[d + 1]);
             let ya = y0 + (s - day) as f32 / 60.0 * HOUR;
             let yb = y0 + (en - day) as f32 / 60.0 * HOUR;
             let er = rf(x + 2.0, ya + 1.0, x + cw - 3.0, (ya + 18.0).max(yb - 1.0));
@@ -604,7 +603,8 @@ fn paint_grid(sz: (f32, f32), dark: bool, text_c: Cor, gray: Cor, rems: &[RemIte
             }
             hit(1, e.id, day, er);
         }
-        for r in rems.iter().filter(|r| day_start(r.due) == day) {
+        for &index in &group.reminders {
+            let r = &rems[index];
             let ya = y0 + (r.due - day) as f32 / 60.0 * HOUR;
             text(&format!("{}{}", if r.done { "☑ " } else { "☐ " }, r.title), tf("ev"), rf(x + 6.0, ya, x + cw - 4.0, ya + 18.0), gray);
         }
@@ -624,6 +624,10 @@ fn paint_year(sz: (f32, f32), text_c: Cor, gray: Cor) {
     let mh = (sz.1 - top - 8.0) / 3.0;
     let today = day_start(now_min());
     let tn = from_min(today);
+    let jan = to_min(&SYSTEMTIME { wYear: an.wYear, wMonth: 1, wDay: 1, ..Default::default() });
+    let boundaries = agenda::boundaries(jan, 366);
+    let busy = agenda::occupied(&boundaries, a());
+    let mut offset = 0;
     for m in 0..12 {
         let x0 = 20.0 + (m % 4) as f32 * mw;
         let y0 = top + (m / 4) as f32 * mh;
@@ -644,8 +648,9 @@ fn paint_year(sz: (f32, f32), text_c: Cor, gray: Cor) {
         for d in 1..=days {
             let idx = wd + d - 1;
             let c = rf(x0 + (idx % 7) as f32 * cw, y0 + 44.0 + (idx / 7) as f32 * ch, x0 + (idx % 7 + 1) as f32 * cw, y0 + 44.0 + (idx / 7 + 1) as f32 * ch);
-            let day = add_days(first, d - 1);
-            let has = a().ev.iter().any(|e| cal_on(e) && on_day(e, day));
+            let day = boundaries[offset];
+            let has = busy[offset];
+            offset += 1;
             let ctr = pt((c.left + c.right) / 2.0, (c.top + c.bottom) / 2.0);
             if day == today {
                 circle(ctr, cw.min(ch) * 0.42, rgb(255, 59, 48, 1.0), true, 1.5);

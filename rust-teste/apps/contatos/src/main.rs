@@ -162,19 +162,56 @@ fn find(id: i32) -> Option<&'static mut Contact> {
     a().c.iter_mut().find(|c| c.id == id)
 }
 fn fold(s: &str) -> String {
-    const A_: &str = "áàâãäéèêëíìîïóòôõöúùûüç";
-    const B_: &str = "aaaaaeeeeiiiiooooouuuuc";
-    s.to_lowercase()
-        .chars()
-        .map(|c| A_.chars().position(|x| x == c).map(|i| B_.chars().nth(i).unwrap()).unwrap_or(c))
-        .collect()
+    if s.is_ascii() {
+        return s.to_ascii_lowercase();
+    }
+    let lower = s.to_lowercase();
+    let mut out = String::with_capacity(lower.len());
+    for c in lower.chars() {
+        out.push(match c {
+            'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'í' | 'ì' | 'î' | 'ï' => 'i',
+            'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
+            'ú' | 'ù' | 'û' | 'ü' => 'u',
+            'ç' => 'c',
+            _ => c,
+        });
+    }
+    out
 }
-fn shown() -> Vec<i32> {
-    let q = fold(&a().query);
-    let mut v: Vec<&Contact> = a().c.iter().filter(|c| q.is_empty() || c.f.iter().any(|x| fold(x).contains(&q))).collect();
-    v.sort_by_key(|c| fold(&c.f[F_NAME]));
-    v.iter().map(|c| c.id).collect()
+
+// Índices para esta pintura apenas. O id persistente continua nos alvos de clique.
+fn filtered(contacts: &[Contact], query: &str) -> Vec<usize> {
+    let q = fold(query);
+    let mut keys = Vec::with_capacity(contacts.len());
+    for (i, c) in contacts.iter().enumerate() {
+        let name = fold(&c.f[F_NAME]);
+        if q.is_empty() || name.contains(&q) || c.f[1..].iter().any(|x| fold(x).contains(&q)) {
+            keys.push((name, i));
+        }
+    }
+    keys.sort_unstable(); // o índice preserva a ordem entre nomes equivalentes
+    keys.into_iter().map(|(_, i)| i).collect()
 }
+
+fn shown() -> Vec<usize> {
+    let app = a();
+    filtered(&app.c, &app.query)
+}
+
+#[test]
+fn filtro_inclui_outros_campos_e_desempata_pela_ordem_original() {
+    let mut cs = vec![Contact::default(); 4];
+    for (c, n) in cs.iter_mut().zip(["Óscar", "Álvaro", "Alvaro", "王明"]) {
+        c.f[F_NAME] = n.into();
+    }
+    cs[3].f[F_COMPANY] = "AÇÚCAR".into();
+    assert_eq!(filtered(&cs, ""), [1, 2, 0, 3]);
+    assert_eq!(filtered(&cs, "alVA"), [1, 2]);
+    assert_eq!(filtered(&cs, "acucar"), [3]);
+}
+
 fn initials(n: &str) -> String {
     let mut r = String::new();
     let mut start = true;
@@ -345,8 +382,15 @@ fn paint_golden() {
         hit(4, 0, sr);
         push_clip(rf(0.0, 92.0, sbw, sz.height));
         let mut y = G_LIST - a().scroll;
-        for id in shown() {
-            let p = find(id).unwrap().clone();
+        for i in shown() {
+            if y > sz.height {
+                break;
+            }
+            if y + G_ROW < 92.0 {
+                y += G_ROW;
+                continue;
+            }
+            let p = a().c[i].clone();
             let n = sem_nome(&p.f[F_NAME]);
             let sub = if !p.f[F_COMPANY].is_empty() {
                 p.f[F_COMPANY].clone()
@@ -416,21 +460,31 @@ fn paint() {
     push_clip(rf(0.0, SEARCH, SB, sz.height));
     let mut y = SEARCH - a().scroll;
     let mut last = '\0';
-    for id in shown() {
-        let c = find(id).unwrap().clone();
+    for i in shown() {
+        if y > sz.height {
+            break;
+        }
+        let c = &a().c[i];
+        let id = c.id;
         let n = sem_nome(&c.f[F_NAME]);
         let l0 = fold(&n).chars().next().map(|c| c.to_uppercase().next().unwrap()).unwrap_or(' ');
         if l0 != last {
             last = l0;
-            text(&l0.to_string(), tf!(letter), rf(16.0, y + 4.0, SB - 10.0, y + 24.0), gray);
+            if y + 26.0 >= SEARCH {
+                text(&l0.to_string(), tf!(letter), rf(16.0, y + 4.0, SB - 10.0, y + 24.0), gray);
+            }
             y += 26.0;
         }
+        if y + ROW < SEARCH {
+            y += ROW;
+            continue;
+        }
         let r = rf(8.0, y, SB - 8.0, y + ROW);
-        if c.id == a().sel {
+        if id == a().sel {
             fill(r, rgb(10, 132, 255, 1.0), 6.0);
         }
-        text(&n, tf!(row), rf(r.left + 10.0, r.top, r.right - 6.0, r.bottom), if c.id == a().sel { rgb(255, 255, 255, 1.0) } else { text_c });
-        hit(1, c.id, r);
+        text(&n, tf!(row), rf(r.left + 10.0, r.top, r.right - 6.0, r.bottom), if id == a().sel { rgb(255, 255, 255, 1.0) } else { text_c });
+        hit(1, id, r);
         y += ROW;
     }
     pop_clip();
@@ -577,7 +631,7 @@ fn parse_vcf(lines: Vec<String>) -> Vec<Contact> {
     let mut un: Vec<String> = Vec::new();
     for l in lines {
         if let Some(last) = un.last_mut() {
-            if vquoted_key(last) && last.ends_with('=') {
+            if last.ends_with('=') && vquoted_key(last) {
                 last.pop(); // quoted-printable: the = at the end only breaks the line
                 last.push_str(&l);
                 continue;
@@ -606,7 +660,7 @@ fn parse_vcf(lines: Vec<String>) -> Vec<Contact> {
         } else if k == "END" && dentro {
             dentro = false;
             if !cur.f[F_NAME].is_empty() || !cur.f[F_PHONE].is_empty() || !cur.f[F_EMAIL].is_empty() {
-                out.push(cur.clone());
+                out.push(std::mem::take(&mut cur));
             }
         } else if !dentro {
             continue;
@@ -878,9 +932,9 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 } else if k == VK_UP.0 as u32 || k == VK_DOWN.0 as u32 {
                     let v = shown();
                     if !v.is_empty() {
-                        let i = v.iter().position(|&id| id == a().sel).map(|i| i as i32).unwrap_or(-1);
+                        let i = v.iter().position(|&i| a().c[i].id == a().sel).map(|i| i as i32).unwrap_or(-1);
                         let i = (i + if k == VK_UP.0 as u32 { -1 } else { 1 }).clamp(0, v.len() as i32 - 1);
-                        a().sel = v[i as usize];
+                        a().sel = a().c[v[i as usize]].id;
                         invalidate();
                     }
                 } else if k == VK_DELETE.0 as u32 && a().sel >= 0 {
@@ -923,8 +977,8 @@ fn main() {
         message_box(&tr("Não foi possível abrir o arquivo."), &tr("Contatos"), MB_OK | MB_ICONERROR);
         return;
     }
-    if let Some(&id) = shown().first() {
-        a().sel = id;
+    if let Some(&i) = shown().first() {
+        a().sel = a().c[i].id;
     }
     let disp = if has_font("SF Pro Display") { "SF Pro Display".to_string() } else { family() };
     let ic = icon_family();
