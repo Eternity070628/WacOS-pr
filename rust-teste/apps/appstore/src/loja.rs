@@ -121,28 +121,50 @@ fn modo_foto() -> bool {
 /// GET no catálogo com cache de 6 h (no modo foto o cache vale sempre)
 fn pegar_json(caminho: &str) -> Option<Value> {
     let arq = pasta().join(format!("{}.json", hash(caminho)));
-    if let Ok(md) = std::fs::metadata(&arq) {
-        let novo = md.modified().ok().and_then(|t| t.elapsed().ok()).map(|e| e.as_secs() < 6 * 3600).unwrap_or(false);
-        if novo || modo_foto() {
-            if let Ok(b) = std::fs::read(&arq) {
-                if let Ok(v) = serde_json::from_slice::<Value>(&b) {
-                    return Some(v);
-                }
-            }
+    catalogo(&arq, modo_foto(), || {
+        comum::rede::get(HOST, caminho, AGENTE, 16 << 20).or_else(|| comum::rede::get(HOST, caminho, AGENTE, 16 << 20))
+    })
+}
+
+// Um erro do serviço também pode ser JSON válido. Não substitua um
+// catálogo utilizável por uma resposta sem os dados da loja.
+fn catalogo(arq: &std::path::Path, foto: bool, baixar: impl FnOnce() -> Option<Vec<u8>>) -> Option<Value> {
+    let ler = |b: &[u8]| serde_json::from_slice::<Value>(b).ok().filter(|v| v["Payload"].is_object());
+    let cache = || std::fs::read(arq).ok().and_then(|b| ler(&b));
+    let novo = std::fs::metadata(arq).and_then(|m| m.modified()).ok()
+        .and_then(|t| t.elapsed().ok()).is_some_and(|e| e.as_secs() < 6 * 3600);
+    if novo || foto {
+        if let Some(v) = cache() {
+            return Some(v);
         }
     }
-    let b = comum::rede::get(HOST, caminho, AGENTE, 16 << 20).or_else(|| comum::rede::get(HOST, caminho, AGENTE, 16 << 20));
-    let v = b.as_ref().and_then(|b| serde_json::from_slice::<Value>(b).ok());
-    match v {
-        Some(v) => {
-            if v.get("Payload").is_some() && !modo_foto() {
-                let _ = std::fs::write(&arq, b.unwrap());
+    if let Some(b) = baixar() {
+        if let Some(v) = ler(&b) {
+            if !foto {
+                let _ = comum::arquivo::substituir(arq, &b);
             }
-            Some(v)
+            return Some(v);
         }
-        // sem rede: o cache velho é melhor que nada
-        None => std::fs::read(&arq).ok().and_then(|b| serde_json::from_slice(&b).ok()),
     }
+    cache()
+}
+
+#[test]
+fn catalogo_preserva_cache_quando_servico_falha() {
+    let p = std::env::temp_dir().join(format!("wacos-loja-{}.json", std::process::id()));
+    let data = br#"{"Payload":{"Cards":[]}}"#;
+    std::fs::write(&p, "parcial").unwrap();
+    assert!(catalogo(&p, false, || Some(data.to_vec())).is_some());
+    assert!(catalogo(&p, false, || panic!("cache ainda novo")).is_some());
+    let f = std::fs::File::options().write(true).open(&p).unwrap();
+    f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(7 * 3600)).unwrap();
+    drop(f);
+    let got = catalogo(&p, false, || Some(br#"{"Payload":null}"#.to_vec())).unwrap();
+    assert!(got["Payload"]["Cards"].is_array());
+    assert_eq!(std::fs::read(&p).unwrap(), data);
+    std::fs::remove_file(&p).unwrap();
+    assert!(catalogo(&p, true, || Some(data.to_vec())).is_some());
+    assert!(!p.exists());
 }
 
 fn s(v: &Value, k: &str) -> String {
@@ -175,9 +197,9 @@ pub fn produto_de(v: &Value) -> Option<Produto> {
         Some(Value::Number(n)) => abreviar(n.as_u64().unwrap_or(0)),
         _ => String::new(),
     };
-    let imagens = v.get("Images").and_then(Value::as_array).cloned().unwrap_or_default();
+    let imagens = v.get("Images").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
     let mut melhor = 0i64;
-    for im in &imagens {
+    for im in imagens {
         let tipo = s(im, "ImageType").to_lowercase();
         let w = im.get("Width").and_then(Value::as_i64).unwrap_or(0);
         if (tipo == "logo" || tipo == "tile" || tipo == "boxart") && (p.icone.is_empty() || (tipo == "logo" && w > melhor)) {
@@ -363,32 +385,29 @@ fn imagem(url: &str, lado: u32) -> Option<(u32, u32, Vec<u8>)> {
         use comum::windows::Win32::UI::Shell::{SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY};
         return comum::shell_thumbnail(f, lado as i32, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK);
     }
-    let bytes = match std::fs::read(&arq) {
-        Ok(b) if !b.is_empty() => b,
-        _ => {
-            let r = url.strip_prefix("https://")?;
-            let (host, path) = r.split_once('/')?;
-            let sep = if path.contains('?') { '&' } else { '?' };
-            // os servidores de imagens da Store redimensionam (w/h) antes de mandar; o do Xbox (images-eds) recusa
-            // "mode" e "q" (400) e quer o formato
-            let path = if host.contains("xboxlive") {
-                format!("/{path}{sep}w={lado}&h={lado}&format=png")
-            } else {
-                format!("/{path}{sep}w={lado}&h={lado}&mode=scale&q=90")
-            };
-            let b = comum::rede::get(host, &path, AGENTE, 12 << 20)?;
-            if b.len() < 64 {
-                return None;
-            }
-            if !modo_foto() {
-                let _ = std::fs::write(&arq, &b); // a foto não grava nada além do PNG
-            }
-            b
+    if let Ok(bytes) = std::fs::read(&arq) {
+        if let Some(img) = unsafe { decodificar(&bytes, lado) } {
+            return Some(img);
         }
+    }
+    let r = url.strip_prefix("https://")?;
+    let (host, path) = r.split_once('/')?;
+    let sep = if path.contains('?') { '&' } else { '?' };
+    let path = if host.contains("xboxlive") {
+        format!("/{path}{sep}w={lado}&h={lado}&format=png")
+    } else {
+        format!("/{path}{sep}w={lado}&h={lado}&mode=scale&q=90")
     };
-    unsafe { decodificar(&bytes, lado) }
+    let b = comum::rede::get(host, &path, AGENTE, 12 << 20)?;
+    // Uma transferência parcial nunca vira uma falha permanente no disco.
+    let img = unsafe { decodificar(&b, lado) }?;
+    if !modo_foto() {
+        let _ = comum::arquivo::substituir(&arq, &b);
+    }
+    Some(img)
 }
 unsafe fn decodificar(b: &[u8], lado: u32) -> Option<(u32, u32, Vec<u8>)> {
+    if b.is_empty() || lado == 0 { return None; }
     let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
     let st = wic.CreateStream().ok()?;
     st.InitializeFromMemory(b).ok()?;
@@ -410,7 +429,7 @@ unsafe fn decodificar(b: &[u8], lado: u32) -> Option<(u32, u32, Vec<u8>)> {
     };
     let cv = wic.CreateFormatConverter().ok()?;
     cv.Initialize(&src, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom).ok()?;
-    let mut px = vec![0u8; (nw * nh * 4) as usize];
+    let mut px = vec![0u8; nw.checked_mul(nh)?.checked_mul(4)? as usize];
     cv.CopyPixels(std::ptr::null(), nw * 4, &mut px).ok()?;
     Some((nw, nh, px))
 }

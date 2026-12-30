@@ -551,6 +551,7 @@ fn bin(op: &str, x: f64, y: f64) -> f64 {
 struct Parser<'a> {
     t: &'a [Tok],
     i: usize,
+    depth: usize,
     err: bool,
 }
 #[derive(Clone, Copy, Default)]
@@ -596,20 +597,36 @@ impl<'a> Parser<'a> {
         }
         x
     }
-    fn unary(&mut self) -> V {
-        if self.at(TK::Neg) {
-            self.i += 1;
-            let x = self.unary();
-            return V { v: -x.v, pct: x.pct };
+    fn nested(&mut self, evaluate: fn(&mut Self) -> V) -> V {
+        // Histórico e colagem também podem fornecer expressões malformadas.
+        if self.depth >= 128 {
+            self.err = true;
+            self.i = self.t.len();
+            return V::default();
         }
-        self.power()
+        self.depth += 1;
+        let result = evaluate(self);
+        self.depth -= 1;
+        result
+    }
+    fn unary(&mut self) -> V {
+        let start = self.i;
+        while self.at(TK::Neg) {
+            self.i += 1;
+        }
+        let negative = (self.i - start) % 2 == 1;
+        let mut x = self.power();
+        if negative {
+            x.v = -x.v;
+        }
+        x
     }
     fn power(&mut self) -> V {
         let mut x = self.postfix();
         if self.at(TK::Pow) || self.at(TK::YRoot) || self.at(TK::LogY) {
             let k = self.t[self.i].k;
             self.i += 1;
-            let y = self.unary();
+            let y = self.nested(Self::unary);
             x = V {
                 v: match k {
                     TK::Pow => x.v.powf(y.v),
@@ -624,9 +641,9 @@ impl<'a> Parser<'a> {
     fn postfix(&mut self) -> V {
         let mut x = self.primary();
         while self.at(TK::Post) {
-            let s = self.t[self.i].s.clone();
+            let s = self.t[self.i].s.as_str();
             self.i += 1;
-            x.v = func(&s, x.v);
+            x.v = func(s, x.v);
             x.pct = s == "%";
         }
         x
@@ -636,21 +653,21 @@ impl<'a> Parser<'a> {
             self.err = true;
             return V { v: 0.0, pct: false };
         }
-        let k = self.t[self.i].clone();
+        let k = &self.t[self.i];
         self.i += 1;
         match k.k {
             TK::Num => V { v: parse_f(&k.s), pct: false },
             TK::Val => V { v: k.v, pct: false },
             TK::Const => V { v: if k.s == "π" { PI } else { E }, pct: false },
             TK::LP => {
-                let x = self.expr();
+                let x = self.nested(Self::expr);
                 if self.at(TK::RP) {
                     self.i += 1;
                 }
                 V { v: x.v, pct: false }
             }
             TK::Func => {
-                let x = self.primary();
+                let x = self.nested(Self::primary);
                 V { v: func(&k.s, x.v), pct: false }
             }
             _ => {
@@ -660,25 +677,40 @@ impl<'a> Parser<'a> {
         }
     }
 }
-fn eval(t: Vec<Tok>) -> Option<f64> {
+fn eval(t: &[Tok]) -> Option<f64> {
     eval_value(t).map(|result| result.v)
 }
-fn eval_value(mut t: Vec<Tok>) -> Option<V> {
+fn eval_value(mut t: &[Tok]) -> Option<V> {
     loop {
         let Some(b) = t.last() else { return None };
         if matches!(b.k, TK::Op | TK::Neg | TK::Pow | TK::YRoot | TK::LogY | TK::Func | TK::LP) || (b.k == TK::Num && (b.s == "-" || b.s.is_empty())) {
-            t.pop();
+            t = &t[..t.len() - 1];
             continue;
         }
         break;
     }
-    let mut p = Parser { t: &t, i: 0, err: false };
+    let mut p = Parser { t, i: 0, depth: 0, err: false };
     let v = p.expr();
     while p.i < t.len() && t[p.i].k == TK::RP {
         p.i += 1;
     }
     (!p.err && p.i >= t.len()).then_some(v)
 }
+#[test]
+fn expressao_emprestada_limita_aninhamento_mas_nao_sequencias_planas() {
+    let two = tk(TK::Val, "", 2.0, false);
+    let mut signs = vec![tk(TK::Neg, "−", 0.0, false); 10_001];
+    signs.push(two.clone());
+    signs.push(tk(TK::Op, "+", 0.0, false));
+    assert_eq!(eval(&signs), Some(-2.0));
+    assert_eq!(signs.len(), 10_003);
+    let mut deep = vec![tk(TK::LP, "(", 0.0, false); 1000];
+    deep.push(two.clone());
+    assert!(eval(&deep).is_none());
+    let power = tk(TK::Pow, "^", 0.0, false);
+    assert_eq!(eval(&[two.clone(), power.clone(), tk(TK::Val, "", 3.0, false), power, two]), Some(512.0));
+}
+
 fn has_operation(t: &[Tok]) -> bool {
     t.len() >= 2 && t.iter().any(|k| !matches!(k.k, TK::Num | TK::Val | TK::Neg))
 }
@@ -696,7 +728,7 @@ fn current_value() -> f64 {
     if a.toks.is_empty() {
         0.0
     } else {
-        eval(a.toks.clone()).unwrap_or(0.0)
+        eval(&a.toks).unwrap_or(0.0)
     }
 }
 
@@ -1540,7 +1572,7 @@ fn std_equals() {
     if a.toks.is_empty() {
         return;
     }
-    let v = eval(a.toks.clone());
+    let v = eval(&a.toks);
     a.rep_ok = false;
     let mut d = 0;
     for i in (0..a.toks.len()).rev() {
@@ -1548,7 +1580,7 @@ fn std_equals() {
             TK::RP => d += 1,
             TK::LP => d -= 1,
             TK::Op if d == 0 && i > 0 => {
-                if let Some(rv) = eval_value(a.toks[i + 1..].to_vec()) {
+                if let Some(rv) = eval_value(&a.toks[i + 1..]) {
                     a.rep_ok = true;
                     a.rep_op = a.toks[i].s.clone();
                     a.rep_val = rv;
@@ -2533,7 +2565,7 @@ unsafe fn draw_std_display(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, pa
         num(0.0)
     } else {
         if has_operation(&a.toks) {
-            if let Some(v) = eval(a.toks.clone()) {
+            if let Some(v) = eval(&a.toks) {
                 grey = num(v);
             }
         }
@@ -3855,7 +3887,7 @@ mod testes {
             ("3*-(2+1)=", -9.0), ("3*-2^2=", -12.0),
         ] {
             assert_eq!(calc(expr), expected, "{expr}");
-            assert_eq!(eval(a().done_expr.clone()), Some(expected), "{expr}");
+            assert_eq!(eval(&a().done_expr), Some(expected), "{expr}");
         }
         for (decimal, group, expr, expected) in [
             (',', '.', "10.25*4", 41.0), ('.', ',', "3,14", 3.14),

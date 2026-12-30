@@ -1235,6 +1235,7 @@ dependencies = [
 name = "wacos-clima"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
  "wacos-comum",
 ]
 

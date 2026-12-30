@@ -46,19 +46,32 @@ fn a() -> &'static mut App {
 }
 
 // ---------------------------------------------------------------- a página
-fn js_str(t: &str) -> String {
-    let mut o = String::from("\"");
-    for c in t.chars() {
-        match c {
-            '"' => o.push_str("\\\""),
-            '\\' => o.push_str("\\\\"),
-            '\n' | '\r' | '\u{2028}' | '\u{2029}' => o.push(' '),
-            c if (c as u32) < 0x20 => {}
-            c => o.push(c),
-        }
+// Copie trechos inteiros, inclusive a imagem do perfil. O resultado já
+// pode ser anexado ao script, sem criar uma String por chave ou valor.
+fn append_js_string(out: &mut String, text: &str) {
+    out.push('"');
+    let mut start = 0;
+    for (i, c) in text.char_indices() {
+        let escaped = match c {
+            '"' => "\\\"",
+            '\\' => "\\\\",
+            '\n' | '\r' | '\t' | '\u{2028}' | '\u{2029}' => " ",
+            c if c.is_control() && c < ' ' => "",
+            _ => continue,
+        };
+        out.push_str(&text[start..i]);
+        out.push_str(escaped);
+        start = i + c.len_utf8();
     }
-    o.push('"');
-    o
+    out.push_str(&text[start..]);
+    out.push('"');
+}
+
+#[test]
+fn textos_do_mapa_preservam_unicode_separadores_e_aspas() {
+    let mut out = String::from("x=");
+    append_js_string(&mut out, "北京\t🚆\"a\\b\"\u{2028}\0c");
+    assert_eq!(out, "x=\"北京 🚆\\\"a\\\\b\\\" c\"");
 }
 
 /// window.__wacos: o tema (layout da lateral), se há semáforos por cima e os textos na língua do WacOS
@@ -81,25 +94,32 @@ fn config() -> String {
         "Ocultar Barra Lateral", "Mostrar Barra Lateral", "Fixar", "Salvar", "IQA", "Relatar um Problema", "Conta", "Relatórios", "Ajustes", "Tipo de Mapa", "Mostrar o Tempo",
         "Fixe um lugar no cartão dele para vê-lo aqui.", "Salve um lugar no cartão dele para vê-lo aqui.",
     ];
-    let t: Vec<String> = textos.iter().map(|k| format!("{}:{}", js_str(k), js_str(&tr(k)))).collect();
     let f = comum::temperatura::fahrenheit(comum::ajustes::ler_padrao().get("temperatura").map(String::as_str).unwrap_or("auto"));
     // --foto: a janela não tem a DLL, mas a foto mostra o espaço dos semáforos como na janela de verdade
     let luzes = bar() > 0.0 || (app2d::modo_foto() && if teste.is_some() { modo != "plano" } else { semaforo::liquid() });
     // semaforos_direita=1: os três botões da DLL ficam no canto direito da barra (a página não deixa nada ali)
     let dir = semaforo::direita();
     let (nome, email, foto) = conta();
-    format!(
-        "window.__wacos={{modo:{},luzes:{},dir:{},fahrenheit:{},exemplo:{},conta:{{nome:{},email:{},foto:{}}},t:{{{}}}}};\n",
-        js_str(modo),
-        luzes,
-        dir,
-        f,
-        app2d::modo_foto(),
-        js_str(&nome),
-        js_str(&email),
-        js_str(&foto),
-        t.join(",")
-    )
+    let mut out = String::with_capacity(foto.len() + 2048 + PAGINA.len());
+    out.push_str("window.__wacos={modo:");
+    append_js_string(&mut out, modo);
+    out.push_str(&format!(",luzes:{luzes},dir:{dir},fahrenheit:{f},exemplo:{},conta:{{nome:", app2d::modo_foto()));
+    append_js_string(&mut out, &nome);
+    out.push_str(",email:");
+    append_js_string(&mut out, &email);
+    out.push_str(",foto:");
+    append_js_string(&mut out, &foto);
+    out.push_str("},t:{");
+    for (i, key) in textos.iter().enumerate() {
+        if i != 0 {
+            out.push(',');
+        }
+        append_js_string(&mut out, key);
+        out.push(':');
+        append_js_string(&mut out, &tr(key));
+    }
+    out.push_str("}};\n");
+    out
 }
 
 // ---------------------------------------------------------------- a conta (o cartão do perfil, como a conta Apple no Mac)
@@ -154,8 +174,8 @@ fn conta() -> (String, String, String) {
                         let mut pb = [0u16; 520];
                         let mut pl = (pb.len() * 2) as u32;
                         if RegGetValueW(HKEY_LOCAL_MACHINE, pc(&key), pc(&v), RRF_RT_REG_SZ, None, Some(pb.as_mut_ptr() as *mut _), Some(&mut pl)).is_ok() {
-                            if let Ok(bytes) = std::fs::read(from_w(&pb)) {
-                                if bytes.len() < 400_000 {
+                            if let Ok(file) = std::fs::File::open(from_w(&pb)) {
+                                if let Some(bytes) = imagem_limitada(file) {
                                     let mime = if bytes.starts_with(&[0x89, b'P']) { "image/png" } else if bytes.starts_with(b"BM") { "image/bmp" } else { "image/jpeg" };
                                     foto = format!("data:{mime};base64,{}", base64(&bytes));
                                     break;
@@ -170,6 +190,20 @@ fn conta() -> (String, String, String) {
         }
         (nome, email, foto)
     }
+}
+
+fn imagem_limitada(file: impl std::io::Read) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    file.take(400_000).read_to_end(&mut bytes).ok()?;
+    (!bytes.is_empty() && bytes.len() < 400_000).then_some(bytes)
+}
+
+#[test]
+fn imagem_do_cartao_nao_le_arquivos_inteiros_acima_do_limite() {
+    assert!(imagem_limitada(std::io::empty()).is_none());
+    assert!(imagem_limitada(std::io::repeat(0)).is_none());
+    assert_eq!(imagem_limitada(&b"abc"[..]).unwrap(), b"abc");
 }
 
 fn base64(d: &[u8]) -> String {

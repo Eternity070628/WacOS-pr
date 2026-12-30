@@ -99,67 +99,63 @@ fn hit(kind: i32, arg: i32, r: RectF) {
     a().hits.push(Hit { kind, arg, r });
 }
 
-// ---- JSON simples (como o C++)
-fn section(j: &str, key: &str) -> String {
-    let Some(p) = j.find(&format!("\"{key}\":{{")) else { return String::new() };
-    let p = p + j[p..].find('{').unwrap();
-    let mut depth = 0;
-    for (i, c) in j[p..].char_indices() {
-        if c == '{' {
-            depth += 1;
-        } else if c == '}' {
-            depth -= 1;
-            if depth == 0 {
-                return j[p..p + i + 1].to_string();
-            }
-        }
-    }
-    String::new()
+// Uma análise por resposta. As séries paralelas mantêm a posição dos
+// valores nulos. Um ponto inválido não desloca as condições da hora seguinte.
+use serde_json::Value;
+
+fn number(v: &Value) -> f64 {
+    v.as_f64().unwrap_or(f64::NAN)
 }
-fn number(s: &str, key: &str) -> f64 {
-    let k = format!("\"{key}\":");
-    let Some(p) = s.find(&k) else { return f64::NAN };
-    let r = s[p + k.len()..].trim_start();
-    if r.starts_with("null") {
-        return f64::NAN;
-    }
-    let fim = r.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-' || c == 'e' || c == 'E' || c == '+')).unwrap_or(r.len());
-    r[..fim].parse().unwrap_or(f64::NAN)
+
+fn code(v: &Value) -> i32 {
+    v.as_f64().map(|x| x as i32).unwrap_or(-1)
 }
-fn array(s: &str, key: &str) -> Vec<f64> {
-    let k = format!("\"{key}\":[");
-    let Some(p) = s.find(&k) else { return Vec::new() };
-    let ini = p + k.len();
-    let fim = s[ini..].find(']').map(|f| ini + f).unwrap_or(s.len());
-    s[ini..fim].split(',').map(|x| x.trim()).filter(|x| !x.is_empty()).map(|x| if x == "null" { f64::NAN } else { x.parse().unwrap_or(f64::NAN) }).collect()
-}
+
 fn parse(j: &str) -> Wx {
     let mut w = Wx::default();
-    let (cur, hr, dl) = (section(j, "current"), section(j, "hourly"), section(j, "daily"));
-    if cur.is_empty() || hr.is_empty() || dl.is_empty() {
+    let Ok(data) = serde_json::from_str::<Value>(j) else { return w };
+    let (cur, hr, dl) = (&data["current"], &data["hourly"], &data["daily"]);
+    if !cur.is_object() || !hr.is_object() || !dl.is_object() {
         return w;
     }
-    let off = number(j, "utc_offset_seconds");
-    if !off.is_nan() {
-        w.off = off as i64;
+    w.off = data["utc_offset_seconds"].as_i64().unwrap_or_default().clamp(-86400, 86400);
+    w.temp = number(&cur["temperature_2m"]) as f32;
+    w.feels = number(&cur["apparent_temperature"]) as f32;
+    w.hum = number(&cur["relative_humidity_2m"]) as f32;
+    w.wind = number(&cur["wind_speed_10m"]) as f32;
+    w.code = code(&cur["weather_code"]);
+    w.day = number(&cur["is_day"]) > 0.5;
+    fn array(v: &Value) -> &[Value] { v.as_array().map(Vec::as_slice).unwrap_or_default() }
+    let (times, temps, codes, light) = (array(&hr["time"]), array(&hr["temperature_2m"]), array(&hr["weather_code"]), array(&hr["is_day"]));
+    for (((t, temp), c), day) in times.iter().zip(temps).zip(codes).zip(light) {
+        let (t, temp) = (number(t), number(temp) as f32);
+        if t.is_finite() && temp.is_finite() {
+            w.hours.push(HourW { t, temp, code: code(c), day: number(day) > 0.5 });
+        }
     }
-    w.temp = number(&cur, "temperature_2m") as f32;
-    w.feels = number(&cur, "apparent_temperature") as f32;
-    w.hum = number(&cur, "relative_humidity_2m") as f32;
-    w.wind = number(&cur, "wind_speed_10m") as f32;
-    let code = number(&cur, "weather_code");
-    w.code = if code.is_finite() { code as i32 } else { -1 };
-    w.day = number(&cur, "is_day") > 0.5;
-    let (t, tp, c, d) = (array(&hr, "time"), array(&hr, "temperature_2m"), array(&hr, "weather_code"), array(&hr, "is_day"));
-    for i in 0..t.len().min(tp.len()).min(c.len()).min(d.len()) {
-        w.hours.push(HourW { t: t[i], temp: tp[i] as f32, code: c[i] as i32, day: d[i] > 0.5 });
+    let (times, highs, lows, codes) = (array(&dl["time"]), array(&dl["temperature_2m_max"]), array(&dl["temperature_2m_min"]), array(&dl["weather_code"]));
+    for (i, (((t, hi), lo), c)) in times.iter().zip(highs).zip(lows).zip(codes).enumerate() {
+        let (t, hi, lo) = (number(t), number(hi) as f32, number(lo) as f32);
+        if t.is_finite() && hi.is_finite() && lo.is_finite() {
+            w.days.push(DayW { t, hi, lo, code: code(c), rise: dl["sunrise"][i].as_f64().unwrap_or_default(), set: dl["sunset"][i].as_f64().unwrap_or_default() });
+        }
     }
-    let (dt, mx, mn, dc, sr, ss) = (array(&dl, "time"), array(&dl, "temperature_2m_max"), array(&dl, "temperature_2m_min"), array(&dl, "weather_code"), array(&dl, "sunrise"), array(&dl, "sunset"));
-    for i in 0..dt.len().min(mx.len()).min(mn.len()).min(dc.len()) {
-        w.days.push(DayW { t: dt[i], hi: mx[i] as f32, lo: mn[i] as f32, code: dc[i] as i32, rise: *sr.get(i).unwrap_or(&0.0), set: *ss.get(i).unwrap_or(&0.0) });
-    }
-    w.ok = !w.temp.is_nan() && !w.days.is_empty();
+    w.ok = w.temp.is_finite() && !w.days.is_empty();
     w
+}
+
+#[test]
+fn previsao_com_espacos_nulos_e_series_de_tamanhos_diferentes() {
+    let w = parse(r#"{
+        "current" : { "temperature_2m" : 14.5 }, "utc_offset_seconds": -10800,
+        "hourly": {"time":[10,20,30,40], "temperature_2m":[11,null,13,14],"weather_code":[0,1,null],"is_day":[1,1,0,1]},
+        "daily": {"time":[0,86400],"temperature_2m_max":[18,17],"temperature_2m_min":[5,null],"weather_code":[4,6]}
+    }"#);
+    assert!(w.ok);
+    assert_eq!((w.hours.len(), w.days.len(), w.off), (2, 1, -10800));
+    assert_eq!((w.hours[1].t, w.hours[1].temp, w.hours[1].code), (30.0, 13.0, -1));
+    assert_eq!(w.days[0].rise, 0.0);
+    assert!(!parse("{").ok);
 }
 
 fn fetch(i: usize) {
@@ -409,53 +405,28 @@ fn postar<T>(h: usize, m: u32, w: usize, v: T) {
         }
     }
 }
-/// os objetos de "results":[…] (chaves dentro de textos não contam)
-fn objetos(j: &str) -> Vec<&str> {
-    let Some(p) = j.find("\"results\":[") else { return Vec::new() };
-    let (mut v, mut nivel, mut ini, mut texto, mut escape) = (Vec::new(), 0, 0, false, false);
-    for (i, c) in j.bytes().enumerate().skip(p + 11) {
-        if texto {
-            texto = escape || c != b'"';
-            escape = !escape && c == b'\\';
-            continue;
-        }
-        match c {
-            b'"' => texto = true,
-            b'{' => {
-                if nivel == 0 {
-                    ini = i;
-                }
-                nivel += 1;
-            }
-            b'}' if nivel > 0 => {
-                nivel -= 1;
-                if nivel == 0 {
-                    v.push(&j[ini..=i]);
-                }
-            }
-            b']' if nivel == 0 => break,
-            _ => {}
-        }
-    }
-    v
-}
 /// (região e país, lugar) de cada resultado do geocoder
 fn achados(j: &str) -> Vec<(String, Place)> {
-    objetos(j)
-        .into_iter()
-        .filter_map(|o| {
-            let (la, lo, nome) = (number(o, "latitude"), number(o, "longitude"), rede::json_field(o, "name"));
-            if la.is_nan() || lo.is_nan() || nome.is_empty() {
-                return None;
-            }
-            let onde: Vec<String> = ["admin1", "country"].iter().map(|k| rede::json_field(o, k)).filter(|s| !s.is_empty()).collect();
-            Some((onde.join(", "), Place { name: nome, lat: format!("{la:.4}"), lon: format!("{lo:.4}"), ..Default::default() }))
-        })
-        .collect()
+    let Ok(data) = serde_json::from_str::<Value>(j) else { return Vec::new() };
+    let Some(list) = data["results"].as_array() else { return Vec::new() };
+    list.iter().filter_map(|o| {
+        let (la, lo, nome) = (o["latitude"].as_f64()?, o["longitude"].as_f64()?, o["name"].as_str()?.trim());
+        if !(-90.0..=90.0).contains(&la) || !(-180.0..=180.0).contains(&lo) || nome.is_empty() {
+            return None;
+        }
+        let onde: Vec<_> = ["admin1", "country"].iter().filter_map(|&k| o[k].as_str()).filter(|s| !s.is_empty()).collect();
+        Some((onde.join(", "), Place { name: nome.into(), lat: format!("{la:.4}"), lon: format!("{lo:.4}"), ..Default::default() }))
+    }).collect()
 }
 #[cfg(test)]
 mod testes_busca {
     use super::achados;
+    #[test]
+    fn geocoder_rejeita_pontos_invalidos_sem_perder_texto_escapado() {
+        let v = achados(r#"{"results" : [ {"latitude": 99,"longitude":-1,"name":"fora"}, {"latitude":42,"longitude":10,"name":"S\u00e3o \"A\""} ]}"#);
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].1.name, "São \"A\"");
+    }
     #[test]
     fn resultados_do_geocoder() {
         let j = r#"{"results":[{"name":"Mansoûra","latitude":34.86158,"longitude":-1.33935,"admin1":"Tlemcen Province","country":"Algeria","postcodes":["13000"]},{"name":"A } {","latitude":31.0,"longitude":31.0,"country":"Egypt"},{"name":"sem ponto"}],"generationtime_ms":0.1}"#;
