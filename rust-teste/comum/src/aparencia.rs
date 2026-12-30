@@ -1,6 +1,8 @@
 //! Uma leitura dos ajustes visuais por processo. Menus, cores e botões passam a
 //! ver a mesma versão, mesmo quando o arquivo é trocado entre duas pinturas.
+use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::io;
 use std::path::Path;
 use std::sync::{Mutex, RwLock, TryLockError};
@@ -45,6 +47,7 @@ struct Leitura {
     dados: Aparencia,
     versao: Option<Versao>,
     verificado: Option<u64>,
+    geracao: u64,
 }
 
 impl Leitura {
@@ -72,14 +75,15 @@ impl Leitura {
 struct Cache {
     atual: RwLock<Leitura>,
     leitura: Mutex<()>,
+    publicada: AtomicU64,
 }
 
 impl Cache {
-    fn obter(&self, agora: u64, forcar: bool, caminho: impl FnOnce() -> Option<std::path::PathBuf>) -> Aparencia {
+    fn obter(&self, agora: u64, forcar: bool, caminho: impl FnOnce() -> Option<std::path::PathBuf>) -> Leitura {
         let ler = || *self.atual.read().unwrap_or_else(|e| e.into_inner());
         let anterior = ler();
         if !forcar && anterior.recente(agora) {
-            return anterior.dados;
+            return anterior;
         }
         // Não prender outras pinturas em E/S. Só a primeira leitura ou o
         // aviso explícito de troca precisam esperar uma recarga em curso.
@@ -88,26 +92,46 @@ impl Cache {
         } else {
             match self.leitura.try_lock() {
                 Ok(g) => g,
-                Err(TryLockError::WouldBlock) => return anterior.dados,
+                Err(TryLockError::WouldBlock) => return anterior,
                 Err(TryLockError::Poisoned(e)) => e.into_inner(),
             }
         };
         let mut nova = ler();
         if !forcar && nova.recente(agora) {
-            return nova.dados;
+            return nova;
         }
         if let Some(p) = caminho() {
             let _ = nova.atualizar(&p, forcar);
         }
         nova.verificado = Some(agora);
+        nova.geracao = nova.geracao.wrapping_add(1);
         *self.atual.write().unwrap_or_else(|e| e.into_inner()) = nova;
-        nova.dados
+        self.publicada.store(nova.geracao, Ordering::Release);
+        nova
+    }
+
+    // Milhares de consultas por pintura. Só entre no RwLock se o prazo
+    // venceu ou se outra thread publicou (inclusive à força) uma leitura.
+    fn pintar(&self, local: &Cell<Option<Leitura>>, agora: u64, forcar: bool) -> Aparencia {
+        if !forcar {
+            if let Some(l) = local.get() {
+                if l.recente(agora) && l.geracao == self.publicada.load(Ordering::Acquire) {
+                    return l.dados;
+                }
+            }
+        }
+        let l = self.obter(agora, forcar, ajustes::caminho_padrao);
+        local.set(Some(l));
+        l.dados
     }
 }
 
 pub(crate) fn atual(forcar: bool) -> Aparencia {
     static CACHE: std::sync::LazyLock<Cache> = std::sync::LazyLock::new(Cache::default);
-    CACHE.obter(unsafe { GetTickCount64() }, forcar, ajustes::caminho_padrao)
+    thread_local! {
+        static LOCAL: Cell<Option<Leitura>> = const { Cell::new(None) };
+    }
+    LOCAL.with(|l| CACHE.pintar(l, unsafe { GetTickCount64() }, forcar))
 }
 
 pub(crate) fn do_arquivo() -> Estado {
@@ -152,16 +176,19 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("ajustes.txt");
         let cache = Cache::default();
-        let get = |t, force| cache.obter(t, force, || Some(p.clone()));
+        let get = |t, force| cache.obter(t, force, || Some(p.clone())).dados;
         std::fs::write(&p, "leopard=1").unwrap();
         assert!(get(0, false).tema.leopard);
         std::fs::remove_file(&p).unwrap();
         assert!(get(501, false).tema.leopard);
         std::fs::write(&p, "liquid_glass=1").unwrap();
         assert!(get(1001, false).tema.liquid);
+        let pintura = Cell::new(None);
+        assert!(cache.pintar(&pintura, 1001, false).tema.liquid);
         std::fs::write(&p, "semaforos_direita=1").unwrap();
         let novo = get(1001, true);
         assert!(novo.direita && !novo.tema.liquid);
+        assert!(cache.pintar(&pintura, 1001, false).direita);
         std::fs::remove_file(p).unwrap();
         std::fs::remove_dir(dir).unwrap();
     }

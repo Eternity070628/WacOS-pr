@@ -94,11 +94,16 @@ pub unsafe fn draw_strokes(
 
 /// texto para UTF-16 sem o zero do fim (DrawText, CreateTextLayout)
 pub fn w(s: &str) -> Vec<u16> {
-    s.encode_utf16().collect()
+    let mut v = Vec::with_capacity(s.len());
+    v.extend(s.encode_utf16());
+    v
 }
 /// texto para UTF-16 com o zero do fim (PCWSTR)
 pub fn wz(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
+    let mut v = Vec::with_capacity(s.len() + 1);
+    v.extend(s.encode_utf16());
+    v.push(0);
+    v
 }
 /// UTF-16 (até o primeiro zero) para String
 pub fn from_w(v: &[u16]) -> String {

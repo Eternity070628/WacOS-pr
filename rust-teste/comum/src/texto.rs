@@ -3,7 +3,7 @@
 //! Não se devolve um layout mutável ao chamador nem se guarda o alvo 2D.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::thread::LocalKey;
 
@@ -19,6 +19,21 @@ pub use corte::{abreviar, com_sufixo, fim_visivel};
 const MAX_TEXTO: usize = 256;
 const MEDIDAS_MAX: usize = 512;
 const DESENHOS_MAX: usize = 128;
+
+// Cada unidade UTF-16 ocupa pelo menos um byte de UTF-8 na entrada.
+// Rótulos frios e nomes de arquivo não precisam de um Vec temporário.
+fn utf16<T>(s: &str, usar: impl FnOnce(&[u16]) -> T) -> T {
+    if s.len() > MAX_TEXTO {
+        return usar(&w(s));
+    }
+    let mut buf = [0u16; MAX_TEXTO];
+    let mut n = 0;
+    for unidade in s.encode_utf16() {
+        buf[n] = unidade;
+        n += 1;
+    }
+    usar(&buf[..n])
+}
 
 thread_local! {
     static MEDIDAS: RefCell<Cache<DWRITE_TEXT_METRICS>> = RefCell::new(Cache::novo(MEDIDAS_MAX));
@@ -99,7 +114,7 @@ impl Pedido<'_> {
 
     fn layout(&self) -> Option<IDWriteTextLayout> {
         unsafe {
-            let l = self.dw.CreateTextLayout(&w(self.texto), self.tf, self.largura, self.altura).ok()?;
+            let l = utf16(self.texto, |s| self.dw.CreateTextLayout(s, self.tf, self.largura, self.altura)).ok()?;
             if self.topo {
                 let _ = l.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
             }
@@ -138,24 +153,27 @@ struct Cache<T> {
     limite: usize,
     itens: HashMap<u64, Entrada<T>>,
     ordem: VecDeque<u64>,
-    vistos: HashSet<u64>,
+    vistos: Vec<[u64; 2]>,
 }
 
 impl<T> Cache<T> {
     fn novo(limite: usize) -> Self {
-        Self { limite, itens: HashMap::new(), ordem: VecDeque::new(), vistos: HashSet::new() }
+        Self { limite, itens: HashMap::new(), ordem: VecDeque::new(), vistos: vec![[0; 2]; limite] }
     }
 
     fn admitir(&mut self, chave: u64) -> bool {
         // Só na segunda aparição. Rolagem por muitos nomes diferentes não
         // retém o texto nem cria centenas de objetos COM de uso único.
-        if self.itens.contains_key(&chave) || self.vistos.remove(&chave) {
+        if self.itens.contains_key(&chave) {
             return true;
         }
-        if self.vistos.len() >= self.limite * 2 {
-            self.vistos.clear();
+        // Duas assinaturas por posição, sem alocar ou varrer uma tabela
+        // quando a pasta é maior que o cache. A entrada real confere o texto.
+        let pos = &mut self.vistos[chave as usize % self.limite];
+        if pos.contains(&chave) {
+            return true;
         }
-        self.vistos.insert(chave);
+        *pos = [chave, pos[0]];
         false
     }
 
@@ -222,7 +240,7 @@ pub fn desenhar(
         if let Some(layout) = reutilizar(&DESENHOS, &p, || p.layout()) {
             rt.DrawTextLayout(pt(r.left, r.top), &layout, b, op);
         } else {
-            rt.DrawText(&w(texto), tf, &r, b, op, DWRITE_MEASURING_MODE_NATURAL);
+            utf16(texto, |s| rt.DrawText(s, tf, &r, b, op, DWRITE_MEASURING_MODE_NATURAL));
         }
     }
 }
@@ -248,6 +266,13 @@ mod tests {
         }
         if let Some(chave) = p.chave() {
             assert!(MEDIDAS.with_borrow(|c| c.itens.contains_key(&chave)));
+        }
+    }
+
+    #[test]
+    fn utf16_preserva_zeros_pares_substitutos_e_limites() {
+        for s in ["".to_string(), "abc\0文𠮷".to_string(), "a".repeat(MAX_TEXTO), "𠮷".repeat(MAX_TEXTO)] {
+            utf16(&s, |u| assert_eq!(u, w(&s)));
         }
     }
 
@@ -370,7 +395,7 @@ mod tests {
         }
         DESENHOS.with_borrow(|d| {
             assert!(d.itens.is_empty());
-            assert!(d.vistos.len() <= DESENHOS_MAX * 2);
+            assert_eq!(d.vistos.len(), DESENHOS_MAX);
         });
         for x in 1..=2 * DESENHOS_MAX {
             p.largura = x as f32;
