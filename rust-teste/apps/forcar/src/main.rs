@@ -272,8 +272,7 @@ extern "system" fn on_win(h: HWND, l: LPARAM) -> BOOL {
         TRUE
     }
 }
-/// Window and process listing. Runs on the UI thread at startup, on a mode
-/// change and after a kill, and on a worker thread for the periodic refresh.
+/// No UI state or translations here. Only photo mode collects synchronously.
 fn collect(memory: bool) -> Vec<AppP> {
     let mut f = Found { apps: HashMap::new(), me: std::process::id() };
     unsafe {
@@ -313,21 +312,33 @@ fn collect(memory: bool) -> Vec<AppP> {
 }
 fn refresh() {
     GENERATION.fetch_add(1, Ordering::AcqRel);
-    apply(collect(a().memory));
+    if modo_foto() {
+        apply(collect(a().memory));
+    } else {
+        refresh_in_background(wnd());
+    }
 }
+
+impl St {
+    fn install(&mut self, mut apps: Vec<AppP>, visible_rows: i32) {
+        apps.sort_by_cached_key(|ap| {
+            let usage = if self.memory { ap.mem } else { 0 };
+            (std::cmp::Reverse(usage), ap.name.to_lowercase(), ap.pid)
+        });
+        if !apps.iter().any(|x| x.pid == self.sel) {
+            self.sel = 0;
+        }
+        self.scroll = self.scroll.min(apps.len().saturating_sub(visible_rows.max(1) as usize) as f32);
+        self.apps = apps;
+    }
+}
+
 fn apply(mut v: Vec<AppP>) {
     for ap in v.iter_mut().filter(|ap| ap.ours) {
         ap.name = our_name(&exe_of(&ap.path));
     }
-    if a().memory {
-        v.sort_by(|x, y| y.mem.cmp(&x.mem));
-    } else {
-        v.sort_by_key(|x| x.name.to_lowercase());
-    }
-    if !v.iter().any(|x| x.pid == a().sel) {
-        a().sel = 0;
-    }
-    a().apps = v;
+    let rows = visible();
+    a().install(v, rows);
     invalidate();
 }
 const WM_LISTED: u32 = WM_APP + 1;
@@ -335,8 +346,8 @@ static GENERATION: AtomicU32 = AtomicU32::new(0);
 static LISTING: AtomicBool = AtomicBool::new(false);
 static LISTED: Mutex<Option<(u32, bool, Vec<AppP>)>> = Mutex::new(None);
 
-/// Periodic refresh off the UI thread: at most one listing runs at a time, and
-/// a result is dropped if a synchronous refresh or a mode change came after it.
+/// At most one listing at a time. A mode change while listing is picked up
+/// as soon as that worker returns, without waiting for the periodic timer.
 fn refresh_in_background(h: HWND) {
     if LISTING.swap(true, Ordering::AcqRel) {
         return;
@@ -357,8 +368,13 @@ fn take_listed() {
     let listed = LISTED.lock().unwrap().take();
     LISTING.store(false, Ordering::Release);
     if let Some((generation, memory, v)) = listed {
-        if generation == GENERATION.load(Ordering::Acquire) && memory == a().memory && a().sheet == 0 {
+        if a().sheet != 0 {
+            return;
+        }
+        if generation == GENERATION.load(Ordering::Acquire) && memory == a().memory {
             apply(v);
+        } else {
+            refresh_in_background(wnd());
         }
     }
 }
@@ -526,8 +542,10 @@ fn kill() {
     a().sheet = if ok { 0 } else { 2 };
     if ok {
         a().sel = 0;
-        std::thread::sleep(std::time::Duration::from_millis(150));
-        refresh();
+        let pid = a().target.pid;
+        a().apps.retain(|ap| ap.pid != pid);
+        GENERATION.fetch_add(1, Ordering::AcqRel);
+        unsafe { SetTimer(wnd(), 2, 150, None); }
     }
     invalidate();
 }
@@ -577,7 +595,13 @@ fn hit_test(x: f32, y: f32) -> i32 {
 extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         if m == reg_msg("SequoiaForcarEncerrarModo") {
-            a().memory = w_.0 != 0;
+            let memory = w_.0 != 0;
+            if a().memory != memory {
+                a().memory = memory;
+                a().apps.clear();
+                a().scroll = 0.0;
+                invalidate();
+            }
             a().sheet = 0;
             refresh();
             if IsIconic(h).as_bool() {
@@ -594,6 +618,9 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
             WM_DPICHANGED => on_dpi(w_, l),
             WM_SETTINGCHANGE => invalidate(),
             WM_TIMER => {
+                if w_.0 == 2 {
+                    let _ = KillTimer(h, 2);
+                }
                 if a().sheet == 0 && !IsIconic(h).as_bool() && IsWindowVisible(h).as_bool() {
                     refresh_in_background(h);
                 }
@@ -738,6 +765,23 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changing_order_and_shrinking_the_list_keeps_selection_and_scroll_valid() {
+        let apps = [(9, "Zoë", 80), (6, "ABC", 40), (3, "abc", 40)].map(|(pid, name, mem)| {
+            AppP { pid, name: name.into(), mem, ..Default::default() }
+        });
+        let mut state = St { sel: 9, scroll: 50.0, ..Default::default() };
+        state.install(apps.to_vec(), 2);
+        let order = |s: &St| s.apps.iter().map(|ap| ap.pid).collect::<Vec<_>>();
+        assert_eq!(order(&state), [3, 6, 9]);
+        assert_eq!((state.sel, state.scroll), (9, 1.0));
+        state.memory = true;
+        state.install(apps.to_vec(), 4);
+        assert_eq!(order(&state), [9, 3, 6]);
+        state.install(apps[1..].to_vec(), 4);
+        assert_eq!((state.sel, state.scroll), (0, 0.0));
+    }
 
     #[test]
     fn listing_runs_off_the_ui_thread_and_leaves_wacos_names_to_it() {

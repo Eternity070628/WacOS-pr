@@ -157,6 +157,7 @@ type NtQsi = unsafe extern "system" fn(u32, *mut c_void, u32, *mut u32) -> i32;
 #[derive(Default, Clone)]
 struct Proc {
     pid: u32,
+    nap: Option<bool>,
     ppid: u32,
     create: u64,
     exe: String,
@@ -839,7 +840,7 @@ fn sample(co: &mut Coleta) {
 const WM_SAMPLE: u32 = WM_APP + 1;
 /// How soon to ask again when the previous sample is still running.
 const SAMPLE_RETRY_MS: u32 = 200;
-static SAMPLER: Global<Option<Sender<()>>> = Global::new(None); // UI thread only
+static SAMPLER: Global<Option<Sender<bool>>> = Global::new(None); // UI thread only
 static SAMPLING: AtomicBool = AtomicBool::new(false);
 static SAMPLED: Mutex<Option<Coleta>> = Mutex::new(None);
 
@@ -856,8 +857,10 @@ fn start_sampler(h: HWND, mut col: Coleta) {
     let (tx, rx) = channel();
     let wnd = h.0 as isize;
     std::thread::spawn(move || {
-        while rx.recv().is_ok() {
+        gpu_init(&mut col);
+        while let Ok(energy) = rx.recv() {
             sample(&mut col);
+            sample_nap(&mut col, energy);
             *SAMPLED.lock().unwrap() = Some(snapshot(&mut col));
             SAMPLING.store(false, Ordering::Release);
             unsafe {
@@ -872,10 +875,11 @@ fn request_sample() -> bool {
     if SAMPLING.swap(true, Ordering::AcqRel) {
         return false;
     }
-    if let Some(tx) = SAMPLER.get() {
-        let _ = tx.send(());
+    if SAMPLER.get().as_ref().is_some_and(|tx| tx.send(a().tab == T_ENERGY).is_ok()) {
+        return true;
     }
-    true
+    SAMPLING.store(false, Ordering::Release);
+    false
 }
 
 // ---------------------------------------------------------------------------
@@ -1096,6 +1100,14 @@ fn icon_for(rt: &ID2D1RenderTarget, p: &Proc) -> Option<ID2D1Bitmap> {
 }
 
 // ---- linhas visíveis (busca + ordem)
+// Uma leitura por processo na amostra de Energia. Nunca abra um processo
+// durante a comparação de duas linhas ou uma repintura da janela.
+fn sample_nap(co: &mut Coleta, energy: bool) {
+    for p in co.procs.values_mut() {
+        p.nap = energy.then(|| napped(p.pid));
+    }
+}
+
 fn num_key(p: &Proc, k: K) -> f64 {
     match k {
         K::Cpu => p.cpu_pct,
@@ -1108,7 +1120,7 @@ fn num_key(p: &Proc, k: K) -> f64 {
         K::Read => p.rd as f64,
         K::Conn => p.conns as f64,
         K::Pid => p.pid as f64,
-        K::Nap => napped(p.pid) as i32 as f64,
+        K::Nap => p.nap.map_or(-1.0, |v| v as u8 as f64),
         K::Ctx => p.ctx_sec,
         K::Gpu => p.gpu_pct,
         K::GpuTime => p.gpu_time as f64,
@@ -1119,35 +1131,68 @@ fn num_key(p: &Proc, k: K) -> f64 {
         _ => 0.0,
     }
 }
-fn build_rows() {
-    let q = a().search.to_lowercase();
-    let procs = &co().procs;
-    let mut rows: Vec<&Proc> = procs.values().filter(|p| q.is_empty() || p.name.to_lowercase().contains(&q) || p.exe.to_lowercase().contains(&q) || p.pid.to_string().contains(&q)).collect();
-    let tab = a().tab;
-    let key = COLS[tab][a().sort_col[tab]].key;
-    let asc = a().sort_asc[tab];
-    rows.sort_by(|x, y| {
-        use std::cmp::Ordering::*;
-        if text_col(key) {
-            let t = |p: &Proc| match key {
-                K::Name => p.name.to_lowercase(),
-                K::User => p.user.to_lowercase(),
-                K::Kind => p.kind.to_lowercase(),
-                _ => p.engine.to_lowercase(),
-            };
-            let o = t(x).cmp(&t(y));
-            let o = if asc { o } else { o.reverse() };
-            return if o == Equal { x.pid.cmp(&y.pid) } else { o };
+fn ordered_pids<'a>(procs: impl Iterator<Item = &'a Proc>, query: &str, key: K, asc: bool) -> Vec<u32> {
+    let q = query.to_lowercase();
+    let digits = !q.is_empty() && q.bytes().all(|c| c.is_ascii_digit());
+    let text = text_col(key);
+    let mut rows: Vec<_> = procs.filter_map(|p| {
+        let name = p.name.to_lowercase();
+        if !q.is_empty() && !name.contains(&q) && !p.exe.to_lowercase().contains(&q) && !(digits && p.pid.to_string().contains(&q)) {
+            return None;
         }
-        let (a_, b_) = (num_key(x, key), num_key(y, key));
-        if a_ != b_ {
-            let o = a_.partial_cmp(&b_).unwrap_or(Equal);
-            return if asc { o } else { o.reverse() };
-        }
-        x.name.to_lowercase().cmp(&y.name.to_lowercase())
+        let label = match key {
+            K::User => p.user.to_lowercase(),
+            K::Kind => p.kind.to_lowercase(),
+            K::Engine => p.engine.to_lowercase(),
+            _ => name,
+        };
+        Some((p.pid, label, num_key(p, key)))
+    }).collect();
+    rows.sort_unstable_by(|x, y| {
+        let order = if text { x.1.cmp(&y.1) } else { x.2.total_cmp(&y.2) };
+        let order = if asc { order } else { order.reverse() };
+        order.then_with(|| x.1.cmp(&y.1)).then_with(|| x.0.cmp(&y.0))
     });
-    a().rows = rows.iter().map(|p| p.pid).collect();
+    rows.into_iter().map(|row| row.0).collect()
 }
+
+fn adjacent_row(rows: &[u32], selected: u32, down: bool) -> Option<usize> {
+    let last = rows.len().checked_sub(1)?;
+    let current = rows.iter().position(|&pid| pid == selected);
+    Some(match current {
+        None => 0,
+        Some(i) if down => (i + 1).min(last),
+        Some(i) => i.saturating_sub(1),
+    })
+}
+
+#[test]
+fn navegacao_antes_da_primeira_amostra_e_apos_filtrar() {
+    assert_eq!(adjacent_row(&[], 0, true), None);
+    assert_eq!(adjacent_row(&[1, 3], 2, false), Some(0));
+    assert_eq!(adjacent_row(&[1, 3], 1, false), Some(0));
+    assert_eq!(adjacent_row(&[1, 3], 3, true), Some(1));
+    assert_eq!(adjacent_row(&[1, 3], 3, false), Some(0));
+}
+
+fn build_rows() {
+    let app = a();
+    let tab = app.tab;
+    let key = COLS[tab][app.sort_col[tab]].key;
+    app.rows = ordered_pids(app.co.procs.values(), &app.search, key, app.sort_asc[tab]);
+}
+
+#[test]
+fn ordem_estavel_e_filtro_de_processos_operam_sobre_a_amostra() {
+    let list = [(3, "Teste", true), (1, "teste", false), (12, "Abc", true)].map(|(pid, name, nap)| {
+        Proc { pid, name: name.into(), nap: Some(nap), ..Default::default() }
+    });
+    assert_eq!(ordered_pids(list.iter(), "", K::Name, false), [1, 3, 12]);
+    assert_eq!(ordered_pids(list.iter(), "TEST", K::Nap, false), [3, 1]);
+    assert_eq!(ordered_pids(list.iter(), "12", K::Pid, true), [12]);
+    assert_eq!(ordered_pids(list.iter(), "", K::Mem, true), [12, 1, 3]);
+}
+
 fn cell(p: &Proc, k: K) -> String {
     match k {
         K::Name => p.name.clone(),
@@ -1161,7 +1206,7 @@ fn cell(p: &Proc, k: K) -> String {
         K::Read => bytes(p.rd as f64),
         K::Conn => thousands(p.conns as u64),
         K::Pid => p.pid.to_string(),
-        K::Nap => tr(if napped(p.pid) { "Sim" } else { "Não" }),
+        K::Nap => p.nap.map(|v| tr(if v { "Sim" } else { "Não" })).unwrap_or_else(|| "—".into()),
         K::User => p.user.clone(),
         K::Ctx => thousands(p.ctx_sec.round() as u64),
         K::Kind => p.kind.clone(),
@@ -2084,6 +2129,9 @@ fn set_tab(i: usize) {
     a().seg_from = if a().tahoe { seg_pos() } else { -1.0 };
     a().seg_at = unsafe { GetTickCount() };
     a().tab = i;
+    if i == T_ENERGY {
+        request_sample();
+    }
     build_rows();
     a().scroll = 0.0;
     if a().tahoe {
@@ -2411,6 +2459,8 @@ extern "system" fn wnd_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     // --foto: depois de duas amostras
                     let _ = KillTimer(h, 7);
                     sample(co());
+                    let app = a();
+                    sample_nap(&mut app.co, app.tab == T_ENERGY);
                     build_rows();
                     foto_salvar();
                     let _ = DestroyWindow(h);
@@ -2576,12 +2626,10 @@ extern "system" fn wnd_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     }
                 }
                 if k == VK_DOWN.0 || k == VK_UP.0 {
-                    let n = a().rows.len() as i32;
-                    let cur = a().rows.iter().position(|&p| p == a().sel).map(|x| x as i32).unwrap_or(-1);
-                    let nx = (cur + if k == VK_DOWN.0 { 1 } else { -1 }).clamp(0, n - 1);
-                    if nx >= 0 && nx < n {
-                        a().sel = a().rows[nx as usize];
-                        ensure_visible(nx as usize);
+                    let app = a();
+                    if let Some(nx) = adjacent_row(&app.rows, app.sel, k == VK_DOWN.0) {
+                        app.sel = app.rows[nx];
+                        ensure_visible(nx);
                     }
                     invalidate();
                 } else if k == VK_DELETE.0 && selected().is_some() {
@@ -2768,19 +2816,21 @@ fn main() {
         let _ = DwmExtendFrameIntoClientArea(h, &mg);
         apply_theme();
         let _ = SetWindowPos(h, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER);
-        gpu_init(&mut a().co);
-        sample(&mut a().co);
-        std::thread::sleep(std::time::Duration::from_millis(250));
-        sample(&mut a().co); // segunda amostra: já com % de CPU
-        build_rows();
         if foto.is_some() {
+            gpu_init(&mut a().co);
+            sample(&mut a().co);
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            sample(&mut a().co);
+            sample_nap(&mut a().co, tab == T_ENERGY);
+            build_rows();
             SetTimer(h, 7, 2000, None);
         } else {
             let _ = ShowWindow(h, SW_SHOWNORMAL);
             let mut col = std::mem::take(&mut a().co);
             a().co = snapshot(&mut col);
             start_sampler(h, col);
-            SetTimer(h, T_SAMPLE, SAMPLE_MS, None);
+            request_sample();
+            SetTimer(h, T_SAMPLE, 250, None);
             SetTimer(h, 3, 500, None);
         }
         let mut msg = MSG::default();

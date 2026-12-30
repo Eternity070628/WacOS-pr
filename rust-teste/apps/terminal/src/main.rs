@@ -233,9 +233,12 @@ impl Screen {
     }
     fn resize(&mut self, c: i32, r: i32) {
         let (cu, ru) = (c as usize, r as usize);
-        for l in self.history.iter_mut() {
-            l.resize(cu, Cell::default());
+        if c != self.cols {
+            for l in self.history.iter_mut() {
+                l.resize(cu, Cell::default());
+            }
         }
+        let cursor = self.cy;
         for keep in [true, false] {
             let mut b = std::mem::take(if keep { &mut self.main } else { &mut self.alt });
             for l in b.iter_mut() {
@@ -244,12 +247,11 @@ impl Screen {
             if ru < b.len() {
                 // encolheu: primeiro as vazias embaixo do cursor, depois as de cima vão para o histórico
                 let mut drop = b.len() - ru;
-                let below = (b.len() as i32 - 1 - self.cy).max(0) as usize;
+                let below = (b.len() as i32 - 1 - cursor).max(0) as usize;
                 let from_bottom = drop.min(below);
                 b.truncate(b.len() - from_bottom);
                 drop -= from_bottom;
-                for _ in 0..drop {
-                    let l = b.remove(0);
+                for l in b.drain(..drop) {
                     if keep {
                         self.push(l);
                     }
@@ -282,25 +284,31 @@ impl Screen {
         self.pending_wrap = false;
     }
     fn scroll_up(&mut self, n: i32) {
-        for _ in 0..n.min(self.bottom - self.top + 1) {
-            let (t, b) = (self.top as usize, self.bottom as usize);
-            if t == 0 && !self.use_alt {
-                let l = self.main[t].clone();
-                self.push(l);
+        let count = n.min(self.bottom - self.top + 1);
+        if count <= 0 { return }
+        let (start, end, n) = (self.top as usize, self.bottom as usize + 1, count as usize);
+        let keep = start == 0 && !self.use_alt;
+        self.buf()[start..end].rotate_left(n);
+        let empty = Cell { bg: self.pen.bg, ..Default::default() };
+        for i in end - n..end {
+            if keep {
+                let blank = self.blank();
+                let old = std::mem::replace(&mut self.main[i], blank);
+                self.push(old);
+            } else {
+                self.buf()[i].fill(empty);
             }
-            let blank = self.blank();
-            let buf = self.buf();
-            buf.remove(t);
-            buf.insert(b, blank);
         }
     }
     fn scroll_down(&mut self, n: i32) {
-        for _ in 0..n.min(self.bottom - self.top + 1) {
-            let (t, b) = (self.top as usize, self.bottom as usize);
-            let blank = self.blank();
-            let buf = self.buf();
-            buf.remove(b);
-            buf.insert(t, blank);
+        let count = n.min(self.bottom - self.top + 1);
+        if count <= 0 { return }
+        let (start, end, n) = (self.top as usize, self.bottom as usize + 1, count as usize);
+        let empty = Cell { bg: self.pen.bg, ..Default::default() };
+        let rows = &mut self.buf()[start..end];
+        rows.rotate_right(n);
+        for line in &mut rows[..n] {
+            line.fill(empty);
         }
     }
     fn line_feed(&mut self) {
@@ -393,8 +401,54 @@ struct Parser {
     privc: u8,
     inter: bool,
     osc: Vec<u8>,
-    utf8: Vec<u8>,
-    need: i32,
+    utf8: Utf8,
+}
+
+#[derive(Default)]
+struct Utf8 {
+    bytes: [u8; 4],
+    len: usize,
+    width: usize,
+}
+
+impl Utf8 {
+    // A próxima leitura do pseudoconsole pode começar no meio de um caractere.
+    // Ao encontrar outro início, preserve esse byte e encerre o prefixo inválido.
+    fn push(&mut self, c: u8, mut emit: impl FnMut(char)) {
+        if self.len > 0 && c & 0xc0 != 0x80 {
+            self.len = 0;
+            emit(char::REPLACEMENT_CHARACTER);
+        }
+        if self.len == 0 {
+            self.width = match c {
+                0..=31 | 127 => return, // o parser interpreta o controle
+                32..=126 => return emit(c as char),
+                0xc2..=0xdf => 2,
+                0xe0..=0xef => 3,
+                0xf0..=0xf4 => 4,
+                _ => return emit(char::REPLACEMENT_CHARACTER),
+            };
+        }
+        self.bytes[self.len] = c;
+        self.len += 1;
+        if self.len == self.width {
+            let ch = std::str::from_utf8(&self.bytes[..self.len]).ok().and_then(|s| s.chars().next());
+            self.len = 0;
+            emit(ch.unwrap_or(char::REPLACEMENT_CHARACTER));
+        }
+    }
+}
+
+#[test]
+fn utf8_entre_pacotes_nao_engole_ascii_nem_controles() {
+    let mut decoder = Utf8::default();
+    let mut text = String::new();
+    for part in [&b"\xf0\x9f"[..], b"\x98\x80\xe4\xb8", b"\xad\xc3X\xe4\x1b", b"A\xc0!"] {
+        for &byte in part {
+            decoder.push(byte, |ch| text.push(ch));
+        }
+    }
+    assert_eq!(text, "😀中�X�A�!");
 }
 
 struct App {
@@ -718,6 +772,7 @@ fn feed(data: &[u8]) {
         match ps.st {
             St::Ground => {
                 let s = &mut a().scr;
+                ps.utf8.push(c, |ch| s.put(ch));
                 if c == 0x1B {
                     ps.st = St::Esc;
                 } else if c < 0x20 || c == 0x7F {
@@ -739,26 +794,6 @@ fn feed(data: &[u8]) {
                         b'\t' => s.cx = (s.cols - 1).min((s.cx / 8 + 1) * 8),
                         _ => {}
                     }
-                } else if ps.need > 0 {
-                    // UTF-8
-                    ps.utf8.push(c);
-                    ps.need -= 1;
-                    if ps.need == 0 {
-                        if let Some(ch) = std::str::from_utf8(&ps.utf8).ok().and_then(|t| t.chars().next()) {
-                            s.put(ch);
-                        }
-                    }
-                } else if c >= 0xC0 {
-                    ps.utf8 = vec![c];
-                    ps.need = if c >= 0xF0 {
-                        3
-                    } else if c >= 0xE0 {
-                        2
-                    } else {
-                        1
-                    };
-                } else if c < 0x80 {
-                    s.put(c as char);
                 }
             }
             St::Esc => {
@@ -915,6 +950,27 @@ mod stability_tests {
         assert_eq!(screen.history.len(), 4);
         screen.scroll_down(i32::MAX);
         assert_eq!(screen.main.len(), 4);
+    }
+
+    #[test]
+    fn scrolling_preserves_history_order_and_margins() {
+        let mut s = Screen::default();
+        s.init(3, 4);
+        for (line, ch) in s.main.iter_mut().zip("abcd".chars()) {
+            line[0].ch = ch;
+        }
+        let contents = |s: &Screen| s.main.iter().map(|r| r[0].ch).collect::<String>();
+        s.scroll_up(2);
+        assert_eq!(s.history.iter().map(|r| r[0].ch).collect::<String>(), "ab");
+        assert_eq!(contents(&s), "cd  ");
+        s.top = 1;
+        s.bottom = 2;
+        s.main[3][0].ch = 'x';
+        s.scroll_down(1);
+        assert_eq!(contents(&s), "c dx");
+        s.scroll_up(1);
+        assert_eq!(contents(&s), "cd x");
+        assert_eq!(s.history.len(), 2);
     }
 
     static INPUT_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());

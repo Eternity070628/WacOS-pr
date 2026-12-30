@@ -233,12 +233,42 @@ impl TextEncoding {
             Self::Utf8
         }
     }
-    /// sem BOM: UTF-8 só se o conteúdo inteiro for UTF-8 válido. Um .txt antigo lido como UTF-8 perdia os acentos ao salvar
-    fn sem_bom(dados: &[u8]) -> Self {
-        if std::str::from_utf8(dados).is_ok() {
-            Self::Utf8
-        } else {
-            Self::Ansi
+    /// Sem BOM, valida o arquivo inteiro sem alocar uma cópia do documento.
+    /// Uma sequência incompleta tem no máximo três bytes e continua na próxima leitura.
+    fn detect_stream(mut reader: impl std::io::Read) -> std::io::Result<Self> {
+        use std::io::ErrorKind;
+        let mut buf = [0u8; 16 * 1024];
+        let mut kept = 0;
+        let mut prefix = true;
+        loop {
+            let limit = if prefix { 3 } else { buf.len() };
+            match reader.read(&mut buf[kept..limit]) {
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+                Ok(0) => {
+                    let enc = Self::detect(&buf[..kept]);
+                    return Ok(if enc == Self::Utf8 && std::str::from_utf8(&buf[..kept]).is_err() { Self::Ansi } else { enc });
+                }
+                Ok(n) => kept += n,
+            }
+            if prefix {
+                if kept < 3 {
+                    continue;
+                }
+                let enc = Self::detect(&buf[..kept]);
+                if enc != Self::Utf8 {
+                    return Ok(enc);
+                }
+                prefix = false;
+            }
+            match std::str::from_utf8(&buf[..kept]) {
+                Ok(_) => kept = 0,
+                Err(e) if e.error_len().is_some() => return Ok(Self::Ansi),
+                Err(e) => {
+                    buf.copy_within(e.valid_up_to()..kept, 0);
+                    kept -= e.valid_up_to();
+                }
+            }
         }
     }
     fn bom(self) -> &'static [u8] {
@@ -275,9 +305,9 @@ fn cabe_em(cp: u32, texto: &str) -> bool {
 
 #[test]
 fn old_windows_text_is_not_utf8() {
-    assert_eq!(TextEncoding::sem_bom(b"\xfe\xf0\xfd\xdd"), TextEncoding::Ansi); // "şğıİ" em 1254
-    assert_eq!(TextEncoding::sem_bom("şğıİ".as_bytes()), TextEncoding::Utf8);
-    assert_eq!(TextEncoding::sem_bom(b""), TextEncoding::Utf8);
+    assert_eq!(TextEncoding::detect_stream(&b"\xfe\xf0\xfd\xdd"[..]).unwrap(), TextEncoding::Ansi); // "şğıİ" em 1254
+    assert_eq!(TextEncoding::detect_stream("şğıİ".as_bytes()).unwrap(), TextEncoding::Utf8);
+    assert_eq!(TextEncoding::detect_stream(&b""[..]).unwrap(), TextEncoding::Utf8);
     assert!(cabe_em(1254, "şğıİ çöü"));
     assert!(!cabe_em(1254, "日本"));
 }
@@ -296,36 +326,63 @@ fn plain_text_encoding_round_trip() {
     assert_eq!(TextEncoding::Utf16Le.format(), SF_TEXT | SF_UNICODE);
 }
 
+#[test]
+fn encoding_is_independent_of_read_boundaries_and_reports_io_errors() {
+    use std::io::{self, Read};
+    struct Chunks<'a>(&'a [u8], usize);
+    impl Read for Chunks<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let len = self.1.min(buf.len());
+            self.0.read(&mut buf[..len])
+        }
+    }
+    for n in 1..=8 {
+        for (bytes, enc) in [
+            ("中🌿ação".as_bytes(), TextEncoding::Utf8),
+            (&b"\xff\xfe"[..], TextEncoding::Utf16Le),
+            (&b"\xef\xbb\xbfX"[..], TextEncoding::Utf8Bom),
+            (&b"abc\xf0\x9f\x8c"[..], TextEncoding::Ansi),
+            (&b"ab\xef\xbb!"[..], TextEncoding::Ansi),
+        ] {
+            assert_eq!(TextEncoding::detect_stream(Chunks(bytes, n)).unwrap(), enc);
+        }
+    }
+    struct Failure;
+    impl Read for Failure {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            Err(io::Error::other("read"))
+        }
+    }
+    let mut bytes = vec![b'x'; 16 * 1024 + 1];
+    bytes.extend_from_slice("🌿".as_bytes());
+    assert_eq!(TextEncoding::detect_stream(&bytes[..]).unwrap(), TextEncoding::Utf8);
+    assert!(TextEncoding::detect_stream(bytes.as_slice().chain(Failure)).is_err());
+    bytes.push(0xff);
+    assert_eq!(TextEncoding::detect_stream(&bytes[..]).unwrap(), TextEncoding::Ansi);
+}
+
 fn load_file(p: &str) -> bool {
+    use std::io::{Seek, SeekFrom};
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
     unsafe {
         let w_ = wz(p);
-        let Ok(f) = CreateFileW(pc(&w_), FILE_GENERIC_READ.0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES(0), None) else { return false };
-        let plain = ext_lower(p) != "rtf";
+        let Ok(mut f) = std::fs::OpenOptions::new().read(true).share_mode((FILE_SHARE_READ | FILE_SHARE_WRITE).0).open(p) else { return false };
+        let plain = plain_document(p);
         let mut encoding = TextEncoding::default();
         if plain {
-            let mut prefix = [0u8; 3];
-            let mut n = 0u32;
-            if ReadFile(f, Some(&mut prefix), Some(&mut n), None).is_err() {
-                let _ = CloseHandle(f);
-                return false;
-            }
-            encoding = TextEncoding::detect(&prefix[..n as usize]);
-            if encoding == TextEncoding::Utf8 {
-                encoding = std::fs::read(p).map_or(encoding, |b| TextEncoding::sem_bom(&b));
-            }
-            // O RichEdit recebe só o conteúdo. O BOM é gravado separadamente ao salvar.
-            if SetFilePointer(f, encoding.bom().len() as i32, None, FILE_BEGIN) == u32::MAX {
-                let _ = CloseHandle(f);
+            let Ok(enc) = TextEncoding::detect_stream(&mut f) else { return false };
+            encoding = enc;
+            // O RichEdit recebe só o conteúdo e usa o mesmo arquivo da detecção.
+            if f.seek(SeekFrom::Start(encoding.bom().len() as u64)).is_err() {
                 return false;
             }
         }
         let fmt = if plain { encoding.format() } else { SF_RTF };
         send(EM_SETTEXTMODE, if plain { TM_PLAINTEXT.0 } else { TM_RICHTEXT.0 } as usize, 0);
-        let mut es = EDITSTREAM { dwCookie: f.0 as usize, dwError: 0, pfnCallback: Some(read_cb) };
+        let mut es = EDITSTREAM { dwCookie: f.as_raw_handle() as usize, dwError: 0, pfnCallback: Some(read_cb) };
         send(EM_STREAMIN, fmt as usize, &mut es as *mut _ as isize);
-        let failed = es.dwError != 0;
-        let closed = CloseHandle(f).is_ok();
-        if failed || !closed {
+        drop(f);
+        if es.dwError != 0 {
             return false;
         }
         a().plain = plain;
@@ -374,10 +431,10 @@ fn save_to(p: &str) -> bool {
             return false;
         };
         let rtf = !plain_document(p);
-        if a().encoding == TextEncoding::Ansi && !cabe_em(ansi_cp(), &edit_text()) {
-            a().encoding = TextEncoding::Utf8Bom; // entrou uma letra que a página antiga não tem
+        let mut encoding = a().encoding;
+        if !rtf && encoding == TextEncoding::Ansi && !cabe_em(ansi_cp(), &edit_text()) {
+            encoding = TextEncoding::Utf8Bom; // entrou uma letra que a página antiga não tem
         }
-        let encoding = a().encoding;
         let bom = encoding.bom();
         let mut bom_ok = true;
         if !rtf && !bom.is_empty() {
@@ -402,6 +459,7 @@ fn save_to(p: &str) -> bool {
             message_box(&tr("Não foi possível salvar o documento."), "TextEdit", MB_OK | MB_ICONERROR);
             return false;
         }
+        a().encoding = encoding;
         if a().plain == rtf {
             let mut range = CHARRANGE::default();
             send(EM_EXGETSEL, 0, &mut range as *mut CHARRANGE as isize);
