@@ -120,7 +120,7 @@ pub fn recurso(i: usize) -> Page {
         r.literal_value = true;
         loja.rows.push(r);
     }
-    loja.rows.sort_by_key(|r| r.label.to_lowercase());
+    loja.rows.sort_by_cached_key(|r| r.label.to_lowercase());
     if !loja.rows.is_empty() {
         p.groups.push(loja);
     }
@@ -140,7 +140,7 @@ pub fn recurso(i: usize) -> Page {
             usados.push((n, agora));
         }
     }
-    usados.sort_by_key(|(n, _)| n.to_lowercase());
+    usados.sort_by_cached_key(|(n, _)| n.to_lowercase());
     for (n, agora) in usados.into_iter().take(40) {
         let mut r = value_s(&n, if agora { "Usando agora" } else { "Já usou" });
         r.icon = 0xE7AC;

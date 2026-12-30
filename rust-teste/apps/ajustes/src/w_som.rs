@@ -91,7 +91,7 @@ pub fn sessoes() -> Vec<Sessao> {
             r.push(Sessao { chave: k, nome, sistema });
         }
     }
-    r.sort_by(|a, b| b.sistema.cmp(&a.sistema).then(a.nome.to_lowercase().cmp(&b.nome.to_lowercase())));
+    r.sort_by_cached_key(|a| (std::cmp::Reverse(a.sistema), a.nome.to_lowercase()));
     r
 }
 fn com_volume<T>(chave: &str, f: impl FnOnce(&ISimpleAudioVolume) -> T) -> Option<T> {

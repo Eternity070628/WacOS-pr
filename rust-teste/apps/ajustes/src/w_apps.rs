@@ -64,7 +64,7 @@ pub fn le_agora() -> Vec<App> {
             r.push(a);
         }
     }
-    r.sort_by_key(|a| a.nome.to_lowercase());
+    r.sort_by_cached_key(|a| a.nome.to_lowercase());
     r
 }
 /// os apps da Store que dá para desinstalar: o pacote (Get-AppxPackage, sem os do sistema) com o nome do Iniciar

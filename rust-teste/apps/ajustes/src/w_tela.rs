@@ -353,7 +353,7 @@ pub fn graficos() -> Page {
     const OPC: [&str; 3] = ["Deixar o Windows decidir", "Economia de energia", "Alto desempenho"];
     let mut gr = g(vec![], "Placa de vídeo por aplicativo", "Alto desempenho usa a placa de vídeo dedicada, quando houver. Vale na próxima vez que o app abrir.");
     let mut lista = gpu_valores();
-    lista.sort_by_key(|(n, _)| crate::w_comum::nome_exe(n).to_lowercase());
+    lista.sort_by_cached_key(|(n, _)| crate::w_comum::nome_exe(n).to_lowercase());
     for (exe, _) in lista {
         let (e1, e2) = (exe.clone(), exe.clone());
         let mut r = popup(&crate::w_comum::nome_exe(&exe), &OPC, move || gpu_valores().into_iter().find(|(n, _)| *n == e1).map(|x| gpu_pref(&x.1)).unwrap_or(0), move |i| {

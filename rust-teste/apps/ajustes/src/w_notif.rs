@@ -55,7 +55,7 @@ fn le_agora() -> Vec<(String, String)> {
         }
         r.push((k, nome));
     }
-    r.sort_by_key(|(_, n)| n.to_lowercase());
+    r.sort_by_cached_key(|(_, n)| n.to_lowercase());
     r
 }
 fn apps() -> Option<Vec<(String, String)>> {

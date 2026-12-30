@@ -10,8 +10,8 @@ use crate::modelo::Ctx;
 use comum::windows::Win32::Globalization::{NormalizationD, NormalizeString};
 
 fn normalizar(texto: &str) -> (String, Vec<Range<usize>>) {
-    let mut normal = String::new();
-    let mut origem: Vec<Range<usize>> = Vec::new();
+    let mut normal = String::with_capacity(texto.len());
+    let mut origem: Vec<Range<usize>> = Vec::with_capacity(texto.len());
     for (i, ch) in texto.char_indices() {
         let fim = i + ch.len_utf8();
         if matches!(ch, '\u{0300}'..='\u{036f}') {
@@ -186,17 +186,21 @@ impl TextoBusca {
             let mut texto = String::new();
             let mut realces = Vec::new();
             let mut fim = 0;
+            let mut pos = 0;
             for r in principais {
                 if r.start < fim {
                     continue;
                 }
                 if !texto.is_empty() {
                     texto.push_str(" … ");
+                    pos += 3;
                 }
-                let inicio = texto.encode_utf16().count() as u32;
                 fim = r.end;
-                texto.push_str(&self.original[r]);
-                realces.push(inicio..texto.encode_utf16().count() as u32);
+                let trecho = &self.original[r];
+                texto.push_str(trecho);
+                let inicio = pos;
+                pos += trecho.encode_utf16().count() as u32;
+                realces.push(inicio..pos);
             }
             return Some(TextoMarcado {
                 texto,
@@ -215,13 +219,18 @@ impl TextoBusca {
             primeiro
         };
         let prefixo = if inicio > 0 { "…" } else { "" };
+        // As faixas já estão em ordem e não se sobrepõem. Converta cada
+        // trecho uma vez, sem recontar todo o prefixo em UTF-16 a cada match.
+        let mut pos = prefixo.encode_utf16().count() as u32;
+        let mut cursor = inicio;
         let realces = unidas
             .into_iter()
             .map(|r| {
-                let start = prefixo.encode_utf16().count()
-                    + self.original[inicio..r.start].encode_utf16().count();
-                let len = self.original[r].encode_utf16().count();
-                start as u32..(start + len) as u32
+                pos += self.original[cursor..r.start].encode_utf16().count() as u32;
+                let start = pos;
+                cursor = r.end;
+                pos += self.original[r].encode_utf16().count() as u32;
+                start..pos
             })
             .collect();
         Some(TextoMarcado {
@@ -234,24 +243,24 @@ impl TextoBusca {
 
 // Uma inserção, remoção, substituição ou troca de duas letras adjacentes.
 fn uma_edicao(termo: &str, palavra: &str) -> bool {
-    if termo.len() < 5 || termo.len().abs_diff(palavra.len()) > 4 {
+    if termo.len().abs_diff(palavra.len()) > 4 || termo.chars().nth(4).is_none() {
         return false;
     }
-    let q: Vec<_> = termo.chars().collect();
-    let w: Vec<_> = palavra.chars().collect();
-    if q.len() < 5 || q.len().abs_diff(w.len()) > 1 {
-        return false;
-    }
-    let comum = q.iter().zip(&w).take_while(|(a, b)| a == b).count();
-    let a = &q[comum..];
-    let b = &w[comum..];
-    match a.len().cmp(&b.len()) {
-        std::cmp::Ordering::Less => a == &b[1..],
-        std::cmp::Ordering::Greater => &a[1..] == b,
-        std::cmp::Ordering::Equal => {
-            !a.is_empty()
-                && (a[1..] == b[1..]
-                    || (a.len() >= 2 && a[0] == b[1] && a[1] == b[0] && a[2..] == b[2..]))
+    let mut q = termo.chars();
+    let mut w = palavra.chars();
+    loop {
+        match (q.next(), w.next()) {
+            (Some(x), Some(y)) if x == y => continue,
+            (Some(x), Some(y)) => {
+                let (a, b) = (q.as_str(), w.as_str());
+                return a == b
+                    || a.strip_prefix(y) == Some(b)
+                    || b.strip_prefix(x) == Some(a)
+                    || matches!((a.strip_prefix(y), b.strip_prefix(x)), (Some(u), Some(v)) if u == v);
+            }
+            (Some(_), None) => return q.as_str().is_empty(),
+            (None, Some(_)) => return w.as_str().is_empty(),
+            (None, None) => return false,
         }
     }
 }
@@ -308,44 +317,35 @@ impl IndicePainel {
                 .collect::<Vec<_>>()
         };
         let titulo = casar(&self.titulo);
-        let contexto = self.contexto.as_ref().map(casar);
-        let qualificado = titulo
-            .iter()
-            .enumerate()
-            .map(|(i, t)| {
-                t.clone()
-                    .or_else(|| contexto.as_ref().and_then(|c| c[i].clone()))
+        let qualificado = titulo.iter().zip(&q.termos).map(|(t, palavra)| {
+            t.as_ref().map(|t| t.pontos).or_else(|| {
+                self.contexto.as_ref()?.casar(palavra, corrigir).map(|t| t.pontos)
             })
-            .collect::<Vec<_>>();
+        }).collect::<Vec<_>>();
         let frase_no_titulo = self.titulo.normal == q.frase;
         let mut melhor = None;
-        if let Some(pontos) = pontuar(&titulo) {
+        if let Some(pontos) = pontuar(titulo.iter().map(|t| t.as_ref().map(|t| t.pontos))) {
             melhor = Some((pontos + if frase_no_titulo { 120 } else { 55 }, None));
         } else if titulo.iter().any(Option::is_some) {
-            melhor = pontuar(&qualificado).map(|pontos| (pontos + 40, None));
+            melhor = pontuar(qualificado.iter().copied()).map(|pontos| (pontos + 40, None));
         }
 
+        let mut termos = Vec::new();
         for (campo, prioridade, alvo) in &self.campos {
             // O caso comum é uma só palavra. Evita alocações e a varredura
             // palavra por palavra dos campos que não contêm o termo.
             if !corrigir && q.termos.len() == 1 && !campo.normal.contains(&q.termos[0]) {
                 continue;
             }
-            let termos = casar(campo);
+            termos.clear();
+            termos.extend(q.termos.iter().map(|t| campo.casar(t, corrigir)));
             if termos.iter().all(Option::is_none) {
                 continue;
             }
             // Um nome de painel pode qualificar a busca, como em "dock genie".
-            let juntos = qualificado
-                .iter()
-                .zip(&termos)
-                .map(|(t, c)| match (t, c) {
-                    (Some(t), Some(c)) if t.pontos > c.pontos => Some(t.clone()),
-                    (_, Some(c)) => Some(c.clone()),
-                    (t, None) => t.clone(),
-                })
-                .collect::<Vec<_>>();
-            let Some(pontos) = pontuar(&juntos) else {
+            let juntos = qualificado.iter().zip(&termos)
+                .map(|(&t, c)| t.max(c.as_ref().map(|c| c.pontos)));
+            let Some(pontos) = pontuar(juntos) else {
                 continue;
             };
             let frase = if campo.normal == q.frase {
@@ -357,7 +357,7 @@ impl IndicePainel {
             };
             let pontos = pontos + prioridade + frase;
             if melhor.as_ref().is_none_or(|(atual, _)| pontos > *atual) {
-                melhor = Some((pontos, Some((campo, termos, *alvo))));
+                melhor = Some((pontos, Some((campo, std::mem::take(&mut termos), *alvo))));
             }
         }
         melhor.map(|(pontos, campo)| {
@@ -403,11 +403,11 @@ impl IndicePainel {
     }
 }
 
-fn pontuar(termos: &[Option<Termo>]) -> Option<i32> {
+fn pontuar(termos: impl Iterator<Item = Option<i32>>) -> Option<i32> {
     let mut pontos = 0;
     let mut corrigidos = 0;
     for termo in termos {
-        let qualidade = termo.as_ref()?.pontos;
+        let qualidade = termo?;
         pontos += qualidade * 12;
         corrigidos += i32::from(qualidade == 0);
     }
@@ -552,6 +552,19 @@ mod tests {
             .map(|t| texto.casar(t, false))
             .collect::<Vec<_>>();
         texto.marcar(&q, &termos, recorte)
+    }
+
+    #[test]
+    fn correcao_com_caracteres_de_varios_bytes_e_limite_de_uma_edicao() {
+        let t = "café🌲中";
+        for p in ["café🌲", "café中🌲", "caféx中", "café☃🌲中", "caf🌲中", "café🌲中!"] {
+            assert!(uma_edicao(t, p), "{p}");
+            assert!(uma_edicao(p, t), "{p}");
+        }
+        for p in ["ca🌲中", "caf🌲中!", "café🌲中", "caf❄🌲西", "café🌲中!!"] {
+            assert!(!uma_edicao(t, p), "{p}");
+        }
+        assert!(!uma_edicao("中文测试", "中文測试"));
     }
 
     #[test]

@@ -728,7 +728,7 @@ fn pedir_leitura() {
     INICIADA.call_once(|| {
         let caminho = std::path::PathBuf::from(SETTINGS_PATH.get().as_str());
         let _ = std::thread::Builder::new().name("ler-ajustes".into()).spawn(move || {
-            let mut ultimo: Option<BTreeMap<String, String>> = None;
+            let mut ultimo = None;
             loop {
                 {
                     let mut l = LEITURA.lock().unwrap();
@@ -745,10 +745,12 @@ fn pedir_leitura() {
                 let Ok(mut m) = ajustes::ler(&caminho) else { continue };
                 m.extend(antes);
                 settings_saver_overlay(&mut m);
-                if ultimo.as_ref() == Some(&m) {
+                // Uma leitura anterior pode ter sido descartada pela janela
+                // por causa de uma edição local. Só deduplique na mesma geração.
+                if matches!(&ultimo, Some((generation, map)) if *generation == g && map == &m) {
                     continue;
                 }
-                ultimo = Some(m.clone());
+                ultimo = Some((g, m.clone()));
                 LEITURA.lock().unwrap().lido = Some((g, m));
                 let h = HWND_ATOM.load(Ordering::Relaxed);
                 if h != 0 {
@@ -771,7 +773,10 @@ fn aplicar_lidos() -> bool {
     }
     settings_saver_overlay(&mut m);
     let changed = *SETTINGS.get() != m;
-    *SETTINGS.get() = m;
+    if changed {
+        *SETTINGS.get() = m;
+        invalidar_indices();
+    }
     changed
 }
 /// pede uma leitura nova e aplica a que já chegou (sem esperar o disco)
@@ -803,7 +808,7 @@ fn flush_slide() {
 /// grava e avisa o Shell para recarregar. No modo foto, só na memória (a foto nunca muda os ajustes do usuário).
 pub fn set_setting(k: &str, v: &str) {
     if k != "ajustes_pagina" && !indexando_busca() && setting(k, "") != v {
-        *INDICE_BUSCA.get() = None;
+        invalidar_indices();
     }
     if modo_foto() {
         SETTINGS.get().insert(k.into(), v.into());
@@ -1825,16 +1830,25 @@ fn go(delta: i32) {
 // Issue #292: a busca só olhava o nome do painel e umas palavras-chave; "gênio" não achava a opção do efeito. Agora
 // cada painel é montado uma vez (na primeira busca) e entram no texto procurado os títulos dos grupos, os rótulos, as
 // descrições e as opções de cada linha, no português do código e na língua do WacOS.
-static SIDE_TEXTO: Global<Vec<Option<String>>> = Global::new(Vec::new());
-fn texto_do_painel(i: usize) -> String {
-    let items = sidebar_items();
-    let cache = SIDE_TEXTO.get();
-    if cache.len() != items.len() {
-        *cache = vec![None; items.len()];
+struct EntradaPainel {
+    base: String,
+    detalhes: Option<String>,
+}
+
+impl EntradaPainel {
+    fn contem(&mut self, q: &str, montar: impl FnOnce() -> Page) -> bool {
+        self.base.contains(q) || self.detalhes.get_or_insert_with(|| texto_do_painel(&montar_indice(montar))).contains(q)
     }
-    if let Some(t) = &cache[i] {
-        return t.clone();
-    }
+}
+
+static SIDE_TEXTO: Global<Option<(usize, Vec<EntradaPainel>)>> = Global::new(None);
+
+fn invalidar_indices() {
+    *SIDE_TEXTO.get() = None;
+    *INDICE_BUSCA.get() = None;
+}
+
+fn texto_do_painel(pg: &Page) -> String {
     let mut t = String::new();
     let mut add = |s: &str| {
         if s.is_empty() {
@@ -1848,7 +1862,6 @@ fn texto_do_painel(i: usize) -> String {
             t.push_str(&tr_);
         }
     };
-    let pg = (items[i].build)();
     for g in &pg.groups {
         add(&g.title);
         add(&g.subtitle);
@@ -1861,26 +1874,47 @@ fn texto_do_painel(i: usize) -> String {
             }
         }
     }
-    let t = t.to_lowercase();
-    SIDE_TEXTO.get()[i] = Some(t.clone());
-    t
+    t.to_lowercase()
 }
+
 fn filtrar_paineis() {
     let q = a().search.string().to_lowercase();
-    let n = sidebar_items().len();
-    a().side_visible = (0..n)
-        .filter(|&i| sidebar_items()[i].id != "conta") // é o cabeçalho da conta, no topo
-        .filter(|&i| {
+    let items = sidebar_items();
+    let idioma = idioma::current();
+    let cache = SIDE_TEXTO.get();
+    if cache.as_ref().is_some_and(|(lang, entradas)| *lang != idioma || entradas.len() != items.len()) {
+        *cache = None;
+    }
+    a().side_visible = items.iter().enumerate()
+        .filter(|(_, it)| it.id != "conta")
+        .filter(|(i, it)| {
             if q.is_empty() {
                 return true;
             }
-            let it = &sidebar_items()[i];
-            let base = format!("{} {} {}", it.name, tr(&it.name), it.keywords).to_lowercase();
-            base.contains(&q) || texto_do_painel(i).contains(&q)
+            let (_, entradas) = cache.get_or_insert_with(|| {
+                let entradas = items.iter().map(|it| EntradaPainel {
+                    base: format!("{} {} {}", it.name, tr(&it.name), it.keywords).to_lowercase(),
+                    detalhes: None,
+                }).collect();
+                (idioma, entradas)
+            });
+            entradas[*i].contem(&q, || (it.build)())
         })
-        .map(|i| (i, None))
+        .map(|(i, _)| (i, None))
         .collect();
     a().search_query = q;
+}
+
+#[test]
+fn filtro_simples_so_monta_detalhes_uma_vez_e_em_modo_de_indice() {
+    let mut entrada = EntradaPainel { base: "meu painel".into(), detalhes: None };
+    assert!(entrada.contem("painel", || panic!("não deve montar")));
+    assert!(!entrada.contem("xyz", || {
+        assert!(indexando_busca());
+        Page::default()
+    }));
+    assert!(!indexando_busca());
+    assert!(!entrada.contem("segunda", || panic!("já indexado")));
 }
 
 // Guarda os textos por campo para mostrar de onde veio o resultado (issue #292).
@@ -1959,11 +1993,11 @@ fn textos_do_painel(it: &SideItem, pg: &Page, rota: &[String]) -> IndicePainel {
             add(&mut indice, &r.label, 38, alvo);
             add(&mut indice, &r.detail, 12, alvo);
             add(&mut indice, &r.button, 38, alvo);
+            let rotulo = (!r.options.is_empty()).then(|| tr(&r.label)).unwrap_or_default();
             for o in &r.options {
                 add(&mut indice, o, 34, alvo);
-                let rotulo = tr(&r.label);
-                let opcao = tr(o);
                 if !rotulo.is_empty() {
+                    let opcao = tr(o);
                     indice.adicionar(format!("{rotulo} · {opcao}"), 30, alvo);
                 }
             }
@@ -4769,6 +4803,10 @@ extern "system" fn wnd_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     T_REFRESH => {
                         let settings_changed = load_settings();
                         let theme_changed = reload_theme();
+                        if settings_changed && searching() {
+                            update_side_visible();
+                            invalidate();
+                        }
                         if theme_changed {
                             invalidate();
                         }

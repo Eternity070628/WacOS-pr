@@ -1230,7 +1230,7 @@ fn startup_items_agora() -> Vec<Startup> {
         }
         let _ = RegCloseKey(k);
     }
-    r.sort_by_key(|s| s.name.to_lowercase());
+    r.sort_by_cached_key(|s| s.name.to_lowercase());
     r
 }
 pub fn set_startup_enabled(name: &str, on: bool) {
