@@ -1335,6 +1335,7 @@ mod tests {
     /// com o 7-Zip (e o WinRAR) do PC: a senha pela entrada padrão lista e extrai, e a errada vira "senha"
     #[test]
     fn external_tools_take_the_password_on_stdin() -> Result<()> {
+        use std::os::windows::process::CommandExt;
         use std::process::Command;
         let tools = rar_tools();
         let program = |name: &str| {
@@ -1356,13 +1357,15 @@ mod tests {
         let dir = tempfile::tempdir()?;
         fs::write(dir.path().join("a.txt"), b"hello")?;
         let make = |program: &Path, args: &[&str], name: &str| -> Result<PathBuf> {
+            // Como em run_rar, sem abrir uma janela de console para cada amostra.
             let status = Command::new(program)
+                .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
                 .current_dir(dir.path())
                 .args(args)
                 .args([name, "a.txt"])
                 .stdout(std::process::Stdio::null())
                 .status()?;
-            assert!(status.success(), "could not create {name}");
+            assert!(status.success(), "could not create {name} ({status})");
             Ok(dir.path().join(name))
         };
         let cancel = AtomicBool::new(false);
