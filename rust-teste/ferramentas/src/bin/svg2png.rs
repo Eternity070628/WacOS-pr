@@ -14,6 +14,31 @@ use comum::windows::Win32::UI::Shell::SHCreateStreamOnFileEx;
 fn main() {
     std::process::exit(run());
 }
+fn dimensoes(size: u32, escala: f32) -> Option<(u32, f32)> {
+    // WIC usa contagens de bytes de 32 bits. Rejeite o estouro antes de criar o bitmap.
+    if size == 0 {
+        return None;
+    }
+    size.checked_mul(size)?.checked_mul(4)?;
+    Some((size, if escala > 0.0 && escala <= 1.0 { escala } else { 1.0 }))
+}
+
+fn tamanho_valido(w: f32, h: f32) -> bool {
+    w.is_finite() && w > 0.0 && h.is_finite() && h > 0.0
+}
+
+#[test]
+fn tamanho_e_escala_nao_aceitam_estouros_ou_nan() {
+    assert_eq!(dimensoes(0, 1.0), None);
+    assert_eq!(dimensoes(32768, 1.0), None);
+    assert_eq!(dimensoes(u32::MAX, 1.0), None);
+    assert_eq!(dimensoes(512, f32::NAN), Some((512, 1.0)));
+    assert_eq!(dimensoes(512, 0.8), Some((512, 0.8)));
+    assert!(!tamanho_valido(12.0, 0.0));
+    assert!(!tamanho_valido(f32::INFINITY, 5.0));
+    assert!(tamanho_valido(32.0, 48.0));
+}
+
 fn run() -> i32 {
     let a: Vec<String> = std::env::args().collect();
     if a.len() < 3 {
@@ -21,10 +46,11 @@ fn run() -> i32 {
         return 2;
     }
     let size: u32 = a.get(3).and_then(|s| s.parse().ok()).unwrap_or(512);
-    let mut k: f32 = a.get(4).and_then(|s| s.parse().ok()).unwrap_or(1.0);
-    if k <= 0.0 || k > 1.0 {
-        k = 1.0;
-    }
+    let k: f32 = a.get(4).and_then(|s| s.parse().ok()).unwrap_or(1.0);
+    let Some((size, k)) = dimensoes(size, k) else {
+        eprintln!("tamanho inválido: {size}");
+        return 2;
+    };
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let Ok(wic) = CoCreateInstance::<_, IWICImagingFactory>(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) else { return 3 };
@@ -59,14 +85,14 @@ fn run() -> i32 {
             let sz = std::mem::size_of::<D2D1_SVG_VIEWBOX>() as u32;
             let has = root.IsAttributeSpecified(w!("viewBox"), None).as_bool()
                 && root.GetAttributeValue2(w!("viewBox"), D2D1_SVG_ATTRIBUTE_POD_TYPE_VIEWBOX, &mut vb as *mut _ as *mut _, sz).is_ok()
-                && vb.width > 0.0;
+                && tamanho_valido(vb.width, vb.height);
             if !has {
                 let mut wl = D2D1_SVG_LENGTH { value: 0.0, units: D2D1_SVG_LENGTH_UNITS_NUMBER };
                 let mut hl = wl;
                 let ls = std::mem::size_of::<D2D1_SVG_LENGTH>() as u32;
                 let _ = root.GetAttributeValue2(w!("width"), D2D1_SVG_ATTRIBUTE_POD_TYPE_LENGTH, &mut wl as *mut _ as *mut _, ls);
                 let _ = root.GetAttributeValue2(w!("height"), D2D1_SVG_ATTRIBUTE_POD_TYPE_LENGTH, &mut hl as *mut _ as *mut _, ls);
-                if wl.value > 0.0 && hl.value > 0.0 && wl.units == D2D1_SVG_LENGTH_UNITS_NUMBER {
+                if tamanho_valido(wl.value, hl.value) && wl.units == D2D1_SVG_LENGTH_UNITS_NUMBER && hl.units == D2D1_SVG_LENGTH_UNITS_NUMBER {
                     vb = D2D1_SVG_VIEWBOX { x: 0.0, y: 0.0, width: wl.value, height: hl.value };
                     let _ = root.SetAttributeValue2(w!("viewBox"), D2D1_SVG_ATTRIBUTE_POD_TYPE_VIEWBOX, &vb as *const _ as *const _, sz);
                 }

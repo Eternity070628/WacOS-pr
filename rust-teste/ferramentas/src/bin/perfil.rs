@@ -44,11 +44,30 @@ unsafe fn sym(p: HANDLE, a: u64) -> String {
     format!("{m}+{:X}", a.wrapping_sub(mi.BaseOfImage))
 }
 
-fn top(m: &HashMap<String, i32>, n: usize, title: &str, total: i32) {
-    let mut v: Vec<(i32, &String)> = m.iter().map(|(k, c)| (*c, k)).collect();
-    v.sort_by(|a, b| b.cmp(a));
+fn maiores<'a>(dados: impl Iterator<Item = (&'a String, &'a i32)>, limite: usize) -> Vec<(i32, &'a str)> {
+    if limite == 0 {
+        return Vec::new();
+    }
+    let mut v: Vec<_> = dados.map(|(nome, &n)| (n, nome.as_str())).collect();
+    if v.len() > limite {
+        v.select_nth_unstable_by(limite, |a, b| b.cmp(a));
+        v.truncate(limite);
+    }
+    v.sort_unstable_by(|a, b| b.cmp(a));
+    v
+}
+
+#[test]
+fn resumo_ordena_empates_e_respeita_o_limite() {
+    let m = HashMap::from([("x".to_owned(), 8), ("y".to_owned(), 8), ("z".to_owned(), 7)]);
+    assert_eq!(maiores(m.iter(), 2), [(8, "y"), (8, "x")]);
+    assert!(maiores(m.iter(), 0).is_empty());
+    assert_eq!(maiores(m.iter().filter(|(k, _)| *k != "x"), 9), [(8, "y"), (7, "z")]);
+}
+
+fn top<'a>(dados: impl Iterator<Item = (&'a String, &'a i32)>, n: usize, title: &str, total: i32) {
     println!("{title}");
-    for (c, k) in v.into_iter().take(n) {
+    for (c, k) in maiores(dados, n) {
         println!("  {c:5} {:5.1}%  {k}", 100.0 * c as f64 / total.max(1) as f64);
     }
 }
@@ -156,12 +175,10 @@ fn main() {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
         println!("amostras: {samples}");
-        let ours: HashMap<String, i32> = incl.iter().filter(|(k, _)| k.starts_with("WacOSShell!")).map(|(k, c)| (k.clone(), *c)).collect();
-        top(&ours, 40, "funcoes do Shell (inclusivo):", samples);
-        top(&own, 15, "onde estava (proprio):", samples);
-        let mut v: Vec<(i32, &String)> = stacks.iter().map(|(k, c)| (*c, k)).collect();
-        v.sort_by(|a, b| b.cmp(a));
-        for (i, (c, s)) in v.into_iter().take(6).enumerate() {
+        let ours = incl.iter().filter(|(k, _)| k.starts_with("WacOSShell!"));
+        top(ours, 40, "funcoes do Shell (inclusivo):", samples);
+        top(own.iter(), 15, "onde estava (proprio):", samples);
+        for (i, (c, s)) in maiores(stacks.iter(), 6).into_iter().enumerate() {
             print!("pilha {} ({c}):\n{s}", i + 1);
         }
     }
