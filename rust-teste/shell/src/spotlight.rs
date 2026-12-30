@@ -2771,7 +2771,7 @@ fn paint_leopard() {
         push_op(&dc, fade, None);
         thread_local!(static TFS: (IDWriteTextFormat, IDWriteTextFormat, IDWriteTextFormat) = {
             let h = ui::format_face("Lucida Sans Unicode", 11.0, DWRITE_FONT_WEIGHT_NORMAL);
-            unsafe { let _ = comum::cjk::alinhar(&h, DWRITE_TEXT_ALIGNMENT_TRAILING); }
+            let _ = comum::cjk::alinhar(&h, DWRITE_TEXT_ALIGNMENT_TRAILING);
             let all = (ui::format_face("Lucida Sans Unicode", 13.0, DWRITE_FONT_WEIGHT_BOLD), ui::format_face("Lucida Sans Unicode", 12.0, DWRITE_FONT_WEIGHT_NORMAL), h);
             unsafe {
                 for f in [&all.0, &all.1, &all.2] {

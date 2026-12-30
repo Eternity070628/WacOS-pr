@@ -328,9 +328,7 @@ fn text_size() -> Page {
             vec![custom(100.0, |c, r| {
                 let size = 16.0 * text_scale() as f32 / 100.0;
                 if let Some(format) = display_fmt(size, DWRITE_FONT_WEIGHT_NORMAL) {
-                    unsafe {
-                        let _ = comum::cjk::quebrar(&format, DWRITE_WORD_WRAPPING_WRAP);
-                    }
+                    let _ = comum::cjk::quebrar(&format, DWRITE_WORD_WRAPPING_WRAP);
                     text(
                         c,
                         "Este é um exemplo de texto.",

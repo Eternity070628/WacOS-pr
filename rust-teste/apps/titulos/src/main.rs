@@ -33,7 +33,6 @@ mod shell {
     use std::io::Write;
     use std::sync::Mutex;
 
-    use comum::windows::Win32::Foundation::*;
     use comum::windows::Win32::UI::WindowsAndMessaging::*;
     use comum::fila_ui::{FilaUi, Tarefa};
 

@@ -444,7 +444,7 @@ fn paint_leopard() {
         if let Some(e) = st.list.get(st.sel) {
             thread_local!(static TF: IDWriteTextFormat = {
                 let f = ui::format_face("Lucida Sans Unicode", 13.0, DWRITE_FONT_WEIGHT_BOLD);
-                unsafe { let _ = comum::cjk::alinhar(&f, DWRITE_TEXT_ALIGNMENT_CENTER); }
+                let _ = comum::cjk::alinhar(&f, DWRITE_TEXT_ALIGNMENT_CENTER);
                 f
             });
             let cx = apps_row_left() + st.sel as f32 * m.pitch + m.tile / 2.0;
@@ -482,10 +482,8 @@ fn sel_liquida(sel: usize, pitch: f32, tile: f32, top: f32) -> (RectF, comum::li
         }
         (e.0.pos.value, f)
     });
-    unsafe {
-        // no ritmo da tela (o timer de 16 ms caía em 31 ms: a bolha andava aos trancos)
-        crate::ui::frame_clock(s().wnd, WM_SEL_LIQ, f.movendo);
-    }
+    // no ritmo da tela (o timer de 16 ms caía em 31 ms: a bolha andava aos trancos)
+    crate::ui::frame_clock(s().wnd, WM_SEL_LIQ, f.movendo);
     // a bolha levantada (1,07 × o quadrado + 4) e esticada pela mola (até ~16 % mais larga ao sair, mais alta ao frear)
     // passava da borda do painel no primeiro e no último app (margem de 13,5 a 19 pt) e era cortada pela janela; fica
     // dentro do painel, a 3 pt da borda (embaixo não: ali vem o nome e, às vezes, a fileira de janelas)

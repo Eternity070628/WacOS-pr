@@ -10164,9 +10164,7 @@ fn fmt(size: f32, wt: DWRITE_FONT_WEIGHT, a: DWRITE_TEXT_ALIGNMENT, icons: bool)
     let tf = if !icons && s().theme == Theme::Leopard {
         // Leopard: a Lucida da barra de menus do tema
         let f = ui::format_face("Lucida Sans Unicode", size - 0.5, if wt.0 >= DWRITE_FONT_WEIGHT_SEMI_BOLD.0 { DWRITE_FONT_WEIGHT_BOLD } else { wt });
-        unsafe {
-            let _ = comum::cjk::alinhar(&f, a);
-        }
+        let _ = comum::cjk::alinhar(&f, a);
         f
     } else {
         ui::format(size, wt, icons, a)

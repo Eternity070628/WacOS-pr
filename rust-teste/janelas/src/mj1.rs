@@ -1099,7 +1099,7 @@ pub fn lights_layout(i: &Info) -> (f32, f32, f32) {
 /// semaforos_direita=1 os três ficam no canto direito na ordem do Windows (minimizar, ampliar, fechar: amarelo, verde,
 /// vermelho), o fechar na ponta como lá. Vale na barra padrão, na barra própria (Chrome, Discord...) e no Zen, que
 /// esconde os botões do Windows (sem_botoes_dir): nele a faixa da direita cobre o canto do topo
-pub fn lights_right(i: &Info) -> bool {
+pub fn lights_right(_i: &Info) -> bool {
     tema_tahoe();
     // o ajuste vale na barra padrão, na unificada do macOS 27 (os apps do WacOS) e nos apps com barra própria
     // (barra_mac_propria=1: Chrome, Discord, Zen...): os três botões vão para o canto direito, na ordem do Windows.

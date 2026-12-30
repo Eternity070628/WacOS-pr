@@ -7,7 +7,6 @@ use comum::windows::Win32::Graphics::Direct2D::Common::*;
 use comum::windows::Win32::Graphics::Direct2D::*;
 use comum::windows::Win32::Graphics::Dxgi::Common::*;
 use comum::windows::Win32::Graphics::Dxgi::*;
-use comum::windows::Win32::Graphics::Direct3D11::*;
 use comum::windows::Win32::System::ProcessStatus::*;
 use comum::windows::Win32::System::Threading::GetCurrentProcess;
 
@@ -34,11 +33,11 @@ fn main() -> Result<()> {
         }
         let dc = dev.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
         println!("início: {}", mem(&ad));
-        let props = |w: u32, h: u32| D2D1_BITMAP_PROPERTIES1 { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, dpiX: 96.0, dpiY: 96.0, bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET, colorContext: std::mem::ManuallyDrop::new(None) };
-        let fixo = dc.CreateBitmap(D2D_SIZE_U { width: 1200, height: 900 }, None, 0, &props(1200, 900))?;
+        let props = D2D1_BITMAP_PROPERTIES1 { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, dpiX: 96.0, dpiY: 96.0, bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET, colorContext: std::mem::ManuallyDrop::new(None) };
+        let fixo = dc.CreateBitmap(D2D_SIZE_U { width: 1200, height: 900 }, None, 0, &props)?;
         let br = dc.CreateSolidColorBrush(&D2D1_COLOR_F { r: 1.0, g: 0.5, b: 0.2, a: 1.0 }, None)?;
         for q in 0..600u32 {
-            let alvo = if modo == "alvos" { dc.CreateBitmap(D2D_SIZE_U { width: 300 + (q * 7) % 1500, height: 200 + (q * 5) % 900 }, None, 0, &props(0, 0))? } else { fixo.clone() };
+            let alvo = if modo == "alvos" { dc.CreateBitmap(D2D_SIZE_U { width: 300 + (q * 7) % 1500, height: 200 + (q * 5) % 900 }, None, 0, &props)? } else { fixo.clone() };
             dc.SetTarget(&alvo);
             dc.BeginDraw();
             dc.Clear(None);
@@ -57,7 +56,7 @@ fn main() -> Result<()> {
             } else { f.CreateRoundedRectangleGeometry(&rr)?.cast()? };
             if modo == "efeitos" {
                 let fx = dc.CreateEffect(&CLSID_D2D1GaussianBlur)?;
-                let src = dc.CreateBitmap(D2D_SIZE_U { width: w as u32, height: h as u32 }, None, 0, &props(0, 0))?;
+                let src = dc.CreateBitmap(D2D_SIZE_U { width: w as u32, height: h as u32 }, None, 0, &props)?;
                 fx.SetInput(0, &src, true);
                 dc.DrawImage(&fx.GetOutput()?, None, None, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
             }

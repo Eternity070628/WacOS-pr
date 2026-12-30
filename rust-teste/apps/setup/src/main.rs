@@ -388,15 +388,6 @@ fn reg_set_dword(root: HKEY, key: &str, name: &str, v: u32) -> bool {
     }
     r
 }
-fn reg_set_none(root: HKEY, key: &str, name: &str) {
-    if let Some(k) = reg_create(root, key) {
-        let mut nb = Vec::new();
-        unsafe {
-            let _ = RegSetValueExW(k, name_pc(Some(name), &mut nb), 0, REG_NONE, None);
-            let _ = RegCloseKey(k);
-        }
-    }
-}
 fn reg_get_str(root: HKEY, key: &str, name: Option<&str>) -> String {
     let mut b = [0u16; 1024];
     let mut n = (b.len() * 2) as u32;
@@ -2496,10 +2487,8 @@ fn rt() -> ID2D1RenderTarget {
 fn fmt(size: f32, wt: DWRITE_FONT_WEIGHT, title: bool, al: DWRITE_TEXT_ALIGNMENT) -> Option<IDWriteTextFormat> {
     let fam = if title { a().font_title.clone() } else { a().font_ui.clone() };
     let f = cjk::format(dw(), &fam, wt, DWRITE_FONT_STYLE_NORMAL, size, comum::idioma::locale())?;
-    unsafe {
-        let _ = comum::cjk::alinhar(&f, al);
-        let _ = comum::cjk::quebrar(&f, DWRITE_WORD_WRAPPING_WRAP);
-    }
+    let _ = comum::cjk::alinhar(&f, al);
+    let _ = comum::cjk::quebrar(&f, DWRITE_WORD_WRAPPING_WRAP);
     Some(f)
 }
 const REG: DWRITE_FONT_WEIGHT = DWRITE_FONT_WEIGHT_REGULAR;

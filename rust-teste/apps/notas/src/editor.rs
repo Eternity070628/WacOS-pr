@@ -772,9 +772,7 @@ pub fn set_formats(fam: &str, mono: &str) {
     ed.fmt = (0..5)
         .map(|s| {
             let f = cjk::format_ltr(dw(), if s == S_MONO as usize { mono } else { fam }, SM[s].w, DWRITE_FONT_STYLE_NORMAL, SM[s].size, "pt-br").expect("fonte");
-            unsafe {
-                let _ = comum::cjk::quebrar(&f, DWRITE_WORD_WRAPPING_WRAP);
-            }
+            let _ = comum::cjk::quebrar(&f, DWRITE_WORD_WRAPPING_WRAP);
             f
         })
         .collect();

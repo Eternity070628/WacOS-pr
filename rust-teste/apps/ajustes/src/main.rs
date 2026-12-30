@@ -1685,7 +1685,6 @@ fn invalidate() {
 fn inr(r: &RectF, p: Ponto) -> bool {
     p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom
 }
-/// Posição atual da rolagem em DIPs (subpixel durante o movimento para deslizar liso; o destino já cai no pixel)
 thread_local! {
     /// a página mostrada e quando ela mudou
     static PAGINA_EM: std::cell::RefCell<(String, Option<std::time::Instant>)> = const { std::cell::RefCell::new((String::new(), None)) };
@@ -1715,6 +1714,7 @@ fn transicao_pagina(rt: &ID2D1RenderTarget) -> Option<comum::windows::Foundation
     invalidate();
     Some(old)
 }
+/// Posição atual da rolagem em DIPs (subpixel durante o movimento para deslizar liso; o destino já cai no pixel)
 fn rolo_px() -> f32 {
     a().scroll_s.pos + a().scroll_s.elastico_px()
 }
@@ -1723,14 +1723,14 @@ fn rolo_px() -> f32 {
 /// durante a mola. A mola continua contínua; só o desenho anda em passos de pixel do dispositivo.
 fn rolo_desenho() -> f32 {
     let s = a().scale.max(1.0);
-    ((a().scroll_s.pos + a().scroll_s.elastico_px()) * s).round() / s
+    (rolo_px() * s).round() / s
 }
 fn side_rolo_px() -> f32 {
     a().side_s.pos + a().side_s.elastico_px()
 }
 fn side_rolo_desenho() -> f32 {
     let s = a().scale.max(1.0);
-    ((a().side_s.pos + a().side_s.elastico_px()) * s).round() / s
+    (side_rolo_px() * s).round() / s
 }
 
 // ================= Navegação
@@ -3873,7 +3873,7 @@ fn render_pagina(rt: &ID2D1RenderTarget) {
         liq::terminar();
         comum::liquido_gpu::base([0.0; 3]);
         if let Some(t) = pagina_antes {
-            unsafe { rt_c.SetTransform(&t) };
+            rt_c.SetTransform(&t);
         }
         rt_c.PopAxisAlignedClip();
         if let (Some(_), Some(d)) = (&cdc, &main_dc) {

@@ -30,7 +30,7 @@ use crate::genio;
 use crate::seletor;
 use crate::mesa;
 use crate::launchpad;
-use crate::{jogos, liquid, log, notificacoes, shell, ui};
+use crate::{liquid, log, notificacoes, shell, ui};
 
 #[derive(Clone, Default)]
 pub struct AppWin {

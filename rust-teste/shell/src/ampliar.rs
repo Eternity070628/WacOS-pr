@@ -726,7 +726,6 @@ fn make_layer(l: &mut Layer, h: HWND, vis: RECT, flags: i32, w: &mut u32, hh: &m
     let Some(dev) = ui::comp() else { return false };
     let wr = win_rect(h);
     let src = RECT { left: vis.left - wr.left, top: vis.top - wr.top, right: vis.right - wr.left, bottom: vis.bottom - wr.top };
-    let dpi = dpi_of(h);
     let zoomed = unsafe { IsZoomed(h).as_bool() } && !canto_na_maximizada();
     let raio = if zoomed { 0.0 } else { raio_janela(h) };
     let Some((mut px, fw, fh)) = fotojanela::window(h, src, raio) else { return false };

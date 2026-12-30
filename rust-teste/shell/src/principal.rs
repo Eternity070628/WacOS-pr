@@ -1147,7 +1147,7 @@ fn frente_elevada() -> core::result::Result<Option<String>, i32> {
         let _ = QueryFullProcessImageNameW(ph, PROCESS_NAME_WIN32, PWSTR(nome.as_mut_ptr()), &mut n);
         let exe = String::from_utf16_lossy(&nome[..n as usize]).rsplit('\\').next().unwrap_or("").to_string();
         let mut tok = HANDLE::default();
-        let mut elevado = false;
+        let elevado;
         if comum::windows::Win32::System::Threading::OpenProcessToken(ph, comum::windows::Win32::Security::TOKEN_QUERY, &mut tok).is_ok() {
             let mut e = comum::windows::Win32::Security::TOKEN_ELEVATION::default();
             let mut got = 0u32;
@@ -3851,11 +3851,9 @@ pub fn rodar(args: &[String]) -> i32 {
         if CAPTURA_EXE.load(Ordering::Relaxed) {
             ensure_screenshot();
         } else {
-            unsafe {
-                if let Ok(w_) = FindWindowW(w!("SequoiaCapturaMsg"), None) {
-                    let _ = PostMessageW(w_, RegisterWindowMessageW(w!("SequoiaCaptura")), WPARAM(0), LPARAM(0));
-                    log!("Captura de Tela do WacOS desligada (captura_mac=0): residente fechada");
-                }
+            if let Ok(w_) = FindWindowW(w!("SequoiaCapturaMsg"), None) {
+                let _ = PostMessageW(w_, RegisterWindowMessageW(w!("SequoiaCaptura")), WPARAM(0), LPARAM(0));
+                log!("Captura de Tela do WacOS desligada (captura_mac=0): residente fechada");
             }
         }
         SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(on_win_event), 0, 0, WINEVENT_OUTOFCONTEXT);

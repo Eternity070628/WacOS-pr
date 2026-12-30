@@ -295,9 +295,7 @@ pub fn avatar_exemplo(c: &Ctx, m: Ponto, r: f32) {
         fill_ellipse(c, m, r, col(0.35, 0.56, 0.98, 1.0));
     }
     if let Some(tf) = display_fmt(r * 0.95, DWRITE_FONT_WEIGHT_SEMI_BOLD) {
-        unsafe {
-            let _ = comum::cjk::alinhar(&tf, DWRITE_TEXT_ALIGNMENT_CENTER);
-        }
+        let _ = comum::cjk::alinhar(&tf, DWRITE_TEXT_ALIGNMENT_CENTER);
         crate::text_raw(c, "A", rf(m.x - r, m.y - r, m.x + r, m.y + r), &tf, col(1.0, 1.0, 1.0, 1.0));
     }
 }

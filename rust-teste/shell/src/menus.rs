@@ -400,9 +400,7 @@ fn formats() -> (IDWriteTextFormat, IDWriteTextFormat) {
             static S1: (IDWriteTextFormat, IDWriteTextFormat) = {
                 let a = ui::format_face(comum::tema::FONTE_SYSTEM1, 12.0, DWRITE_FONT_WEIGHT_BOLD);
                 let b = ui::format_face(comum::tema::FONTE_SYSTEM1, 12.0, DWRITE_FONT_WEIGHT_BOLD);
-                unsafe {
-                    let _ = comum::cjk::alinhar(&b, DWRITE_TEXT_ALIGNMENT_TRAILING);
-                }
+                let _ = comum::cjk::alinhar(&b, DWRITE_TEXT_ALIGNMENT_TRAILING);
                 (a, b)
             };
         }
@@ -657,9 +655,7 @@ fn paint(l: &mut Level) {
         }
         if mexe {
             l.morf = true;
-            unsafe {
-                crate::ui::frame_clock(s().host, WM_MENU_LIQ, true);
-            }
+            crate::ui::frame_clock(s().host, WM_MENU_LIQ, true);
         } else {
             l.hov_rel.parar();
         }

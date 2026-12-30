@@ -9,7 +9,11 @@ use comum::windows::core::*;
 use comum::windows::Win32::Foundation::*;
 use comum::windows::Win32::System::Diagnostics::Debug::*;
 use comum::windows::Win32::System::Diagnostics::ToolHelp::*;
-use comum::windows::Win32::System::SystemInformation::{GetTickCount, IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64};
+use comum::windows::Win32::System::SystemInformation::GetTickCount;
+#[cfg(target_arch = "x86_64")]
+use comum::windows::Win32::System::SystemInformation::IMAGE_FILE_MACHINE_AMD64;
+#[cfg(target_arch = "aarch64")]
+use comum::windows::Win32::System::SystemInformation::IMAGE_FILE_MACHINE_ARM64;
 use comum::windows::Win32::System::Threading::*;
 use comum::windows::Win32::System::WindowsProgramming::QueryThreadCycleTime;
 

@@ -2536,7 +2536,7 @@ unsafe fn render_on(rt: &ID2D1RenderTarget, bar: HWND, wd: f32, hd: f32, sc: f32
                 let Some(battery) = st.battery else { continue };
                 let pct = battery.percent;
                 let inside = estilo == EstiloBateria::Interno;
-                let body_width = if inside { 25.0 } else if (!liquid::on() && !liquid::leopard()) { 21.0 } else { 22.0 }; // Sequoia: 22 com o contorno
+                let body_width = if inside { 25.0 } else if !liquid::on() && !liquid::leopard() { 21.0 } else { 22.0 }; // Sequoia: 22 com o contorno
                 let label = (estilo == EstiloBateria::Separado).then(|| format!("{pct}%"));
                 let icon_width = body_width + 3.5;
                 let bx = slot(largura_bateria(&tf_n), Kind::Batt, 0, &mut r);
@@ -3171,7 +3171,7 @@ fn largura_bateria(tf: &IDWriteTextFormat) -> f32 {
     let estilo = EstiloBateria::ler(&shell::setting(BARRA_BATERIA_ESTILO, ""), liquid::golden());
     // Sequoia: o contorno passa 0,5 do corpo e a ponta vai até 3 pt depois dele (draw_battery): 24,5 de desenho e mais 0,5
     // à direita, para o fundo do item aberto ficar a 10 e 10,5 do desenho, como no print do Mac a 2x
-    let icon_width = (if estilo == EstiloBateria::Interno { 25.0 } else if (!liquid::on() && !liquid::leopard()) { 21.0 } else { 22.0 })
+    let icon_width = (if estilo == EstiloBateria::Interno { 25.0 } else if !liquid::on() && !liquid::leopard() { 21.0 } else { 22.0 })
         + if tema_seq() && estilo != EstiloBateria::Interno { 4.0 } else if tema_seq() { 3.0 } else { 3.5 };
     if estilo == EstiloBateria::Separado {
         icon_width + 4.0 + ui::text_width(tf, &format!("{}%", s().st.battery.map_or(0, |battery| battery.percent))).ceil()
@@ -3750,7 +3750,6 @@ fn clique(p: Ponto, right: bool) {
                 open("ms-settings:dateandtime", "");
             }
         }
-        Kind::More => {}
     }
 }
 /// desenha todas as barras (a principal por último)
