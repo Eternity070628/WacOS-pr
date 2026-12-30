@@ -387,6 +387,33 @@ const ESPERA_SHELL_NOVO: Duration = Duration::from_secs(20);
 /// 18/12: o vigia vive só enquanto o Shell vive. Sai (devolvendo o raio do Windows) quando o Shell termina por qualquer
 /// motivo e nenhum outro sobe em 20 s, quando o evento de parada é sinalizado (o Shell saindo, o instalador) ou quando o
 /// WacOS é desinstalado. O Shell abre o vigia de novo pela tarefa ao subir (comum::cantos_dwm::iniciar).
+/// Só as três preferências de aparência. Não retenha os demais ajustes no processo.
+fn tema_do_texto(texto: &str) -> Option<(f32, bool)> {
+    let mut tema = std::collections::BTreeMap::new();
+    let mut pares = comum::ajustes::pares(texto).peekable();
+    pares.peek()?;
+    for (k, v) in pares {
+        if matches!(k, "cantos_dwm" | "liquid_glass" | "cantos_maximizada") {
+            tema.insert(k.to_owned(), v.to_owned());
+        }
+    }
+    Some((cantos_dwm::raio_do_tema(&tema), cantos_dwm::maximizada(&tema)))
+}
+
+#[test]
+fn preferencias_do_tema_seguem_o_mesmo_formato_do_shell() {
+    assert_eq!(tema_do_texto("# parcial\r\n"), None);
+    for texto in [
+        "tema=claro",
+        "\u{feff}cantos_dwm=1  \r\nliquid_glass=0\r\nliquid_glass=1\r\n",
+        "cantos_dwm=1\n#liquid_glass=1\ncantos_maximizada=0",
+        "cantos_dwm=1\ncantos_dwm=0",
+    ] {
+        let completo = comum::ajustes::interpretar(texto);
+        assert_eq!(tema_do_texto(texto), Some((cantos_dwm::raio_do_tema(&completo), cantos_dwm::maximizada(&completo))));
+    }
+}
+
 fn vigiar() {
     unsafe {
         let _m = CreateMutexW(None, true, w!("Local\\WacOSCantos"));
@@ -400,7 +427,8 @@ fn vigiar() {
     let mut alvo: Option<Alvo> = None;
     let mut tentou_em: Option<Instant> = None;
     let mut ajustes_mod = None;
-    let mut ajustes = std::collections::BTreeMap::new();
+    let caminho = comum::ajustes::caminho_padrao();
+    let mut tema = (8.0, false);
     let mut shell: Option<(HANDLE, u32)> = None;
     let mut sem_shell_desde = Instant::now();
     let mut ja_teve_shell = false;
@@ -419,19 +447,18 @@ fn vigiar() {
             }
         }
         // o ajustes.txt só quando muda
-        if let Some(p) = comum::ajustes::caminho_padrao() {
-            let m = std::fs::metadata(&p).and_then(|m| m.modified()).ok();
+        if let Some(p) = &caminho {
+            let m = std::fs::metadata(p).and_then(|m| Ok((m.modified()?, m.len()))).ok();
             if m != ajustes_mod {
-                if let Ok(a) = comum::ajustes::ler(&p) {
-                    if !a.is_empty() {
-                        ajustes = a;
+                if let Ok(bytes) = std::fs::read(p) {
+                    if let Some(novo) = tema_do_texto(&String::from_utf8_lossy(&bytes)) {
+                        tema = novo;
                         ajustes_mod = m;
                     }
                 }
             }
         }
-        let raio = cantos_dwm::raio_do_tema(&ajustes);
-        let maxi = cantos_dwm::maximizada(&ajustes);
+        let (raio, maxi) = tema;
         if alvo.as_ref().is_some_and(morto) {
             log("o DWM reiniciou");
             alvo = None;

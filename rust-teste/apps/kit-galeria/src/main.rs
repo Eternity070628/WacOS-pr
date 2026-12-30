@@ -6,6 +6,8 @@ use comum::app2d::{self, *};
 use comum::kit::{self, Botao, Papel};
 use comum::windows::Win32::Foundation::*;
 use comum::windows::Win32::Graphics::DirectWrite::*;
+use comum::windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use comum::windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use comum::windows::Win32::UI::WindowsAndMessaging::*;
 use comum::*;
 
@@ -15,7 +17,7 @@ struct St {
     caixa: bool,
     seg: usize,
     prog: f32,
-    hover: i32,
+    hover: Option<usize>,
     segs: Vec<RectF>,
 }
 static A: Global<Option<St>> = Global::new(None);
@@ -52,7 +54,7 @@ fn paint() {
     let n = fmt_wa(13.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING);
     text(tr_ref("Kit de componentes"), &fmt_wa(16.0, DWRITE_FONT_WEIGHT_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING), rf(24.0, 18.0, 400.0, 44.0), tinta);
     for (i, (nome, papel)) in BTNS.iter().enumerate() {
-        Botao::novo(r_botao(i), &tr(nome), *papel).hover(a().hover == i as i32).ativo(i != 3).desenhar();
+        Botao::novo(r_botao(i), tr_ref(nome), *papel).hover(a().hover == Some(i)).ativo(i != 3).desenhar();
     }
     text(tr_ref("Interruptor"), &n, rf(270.0, 62.0, 404.0, 88.0), tinta);
     kit::interruptor(r_interruptor(), a().ligado, true);
@@ -61,7 +63,7 @@ fn paint() {
     a().segs = kit::segmentos(1, r_seg(), &["Dia", "Semana", "Mês"], a().seg);
     text(tr_ref("Progresso (clique)"), &t, rf(204.0, 176.0, 404.0, 198.0), tinta);
     kit::progresso(r_prog(), a().prog);
-    kit::campo_busca(rf(204.0, 216.0, 404.0, 242.0), "", &tr("Buscar"), false);
+    kit::campo_busca(rf(204.0, 216.0, 404.0, 242.0), "", tr_ref("Buscar"), false);
     kit::cartao(rf(24.0, 250.0, 404.0, 282.0), 10.0);
     // "Animações líquidas": o girador e o medidor do rust-glass dentro do cartão
     if comum::liquido::ligado() {
@@ -71,27 +73,44 @@ fn paint() {
     end_paint();
 }
 
-fn alvo(x: f32, y: f32) -> i32 {
-    for i in 0..BTNS.len() {
-        if in_rect(&r_botao(i), x, y) {
-            return i as i32;
+fn botao_ativo(x: f32, y: f32) -> Option<usize> {
+    (0..BTNS.len()).find(|&i| i != 3 && in_rect(&r_botao(i), x, y))
+}
+
+impl St {
+    fn clicar(&mut self, x: f32, y: f32) -> bool {
+        let centro = r_caixa();
+        if in_rect(&r_interruptor(), x, y) {
+            self.ligado = !self.ligado;
+        } else if in_rect(&inflate(rf(centro.x, centro.y, centro.x, centro.y), 9.0), x, y) {
+            self.caixa = !self.caixa;
+        } else if let Some(i) = self.segs.iter().position(|r| in_rect(r, x, y)) {
+            if self.seg == i { return false }
+            self.seg = i;
+        } else if in_rect(&inflate(r_prog(), 6.0), x, y) {
+            let r = r_prog();
+            let v = ((x - r.left) / (r.right - r.left)).clamp(0.0, 1.0);
+            if self.prog == v { return false }
+            self.prog = v;
+        } else {
+            return false;
         }
+        true
     }
-    if in_rect(&r_interruptor(), x, y) {
-        return 10;
-    }
-    if in_rect(&inflate(rf(r_caixa().x, r_caixa().y, r_caixa().x, r_caixa().y), 9.0), x, y) {
-        return 11;
-    }
-    for (i, r) in a().segs.iter().enumerate() {
-        if in_rect(r, x, y) {
-            return 20 + i as i32;
-        }
-    }
-    if in_rect(&inflate(r_prog(), 6.0), x, y) {
-        return 30;
-    }
-    -1
+}
+
+#[test]
+fn so_atualiza_controles_ativos_que_mudaram() {
+    let mut s = St { segs: vec![rf(204.0, 144.0, 304.0, 170.0), rf(304.0, 144.0, 404.0, 170.0)], ..Default::default() };
+    assert_eq!(botao_ativo(40.0, 74.0), Some(0));
+    assert_eq!(botao_ativo(40.0, 192.0), None);
+    assert!(!s.clicar(0.0, 0.0));
+    assert!(s.clicar(230.0, 112.0) && s.caixa);
+    assert!(s.clicar(320.0, 150.0) && s.seg == 1);
+    assert!(!s.clicar(320.0, 150.0));
+    assert!(s.clicar(408.0, 202.0) && s.prog == 1.0);
+    assert!(!s.clicar(408.0, 202.0));
+    assert!(s.clicar(202.0, 202.0) && s.prog == 0.0);
 }
 
 extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
@@ -104,22 +123,25 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
             WM_DPICHANGED => on_dpi(w_, l),
             WM_SETTINGCHANGE => invalidate(),
             WM_MOUSEMOVE => {
-                let k = alvo(get_x_lparam(l) as f32 / s_, get_y_lparam(l) as f32 / s_);
-                if k != a().hover {
-                    a().hover = k;
+                let hover = botao_ativo(get_x_lparam(l) as f32 / s_, get_y_lparam(l) as f32 / s_);
+                if a().hover != hover {
+                    if hover.is_some() && a().hover.is_none() {
+                        let mut t = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
+                        let _ = TrackMouseEvent(&mut t);
+                    }
+                    a().hover = hover;
+                    invalidate();
+                }
+            }
+            WM_MOUSELEAVE => {
+                if a().hover.take().is_some() {
                     invalidate();
                 }
             }
             WM_LBUTTONDOWN => {
-                let (x, y) = (get_x_lparam(l) as f32 / s_, get_y_lparam(l) as f32 / s_);
-                match alvo(x, y) {
-                    10 => a().ligado = !a().ligado,
-                    11 => a().caixa = !a().caixa,
-                    k @ 20..=29 => a().seg = (k - 20) as usize,
-                    30 => a().prog = ((x - r_prog().left) / (r_prog().right - r_prog().left)).clamp(0.0, 1.0),
-                    _ => {}
+                if a().clicar(get_x_lparam(l) as f32 / s_, get_y_lparam(l) as f32 / s_) {
+                    invalidate();
                 }
-                invalidate();
             }
             WM_DESTROY => PostQuitMessage(0),
             _ => return DefWindowProcW(h, m, w_, l),
@@ -132,7 +154,7 @@ fn main() {
     if !app2d::init() {
         std::process::exit(1);
     }
-    *A.get() = Some(St { ligado: true, prog: 0.6, hover: -1, ..Default::default() });
+    *A.get() = Some(St { ligado: true, prog: 0.6, ..Default::default() });
     let Some(h) = create_main("KitGaleriaJanela", &tr("Galeria do kit"), proc_, 430, 330) else { std::process::exit(1) };
     show(h, SW_SHOWNORMAL);
     std::process::exit(app2d::run());

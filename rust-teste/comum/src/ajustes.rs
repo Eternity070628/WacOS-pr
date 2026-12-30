@@ -8,13 +8,16 @@
 
 use std::collections::BTreeMap;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::windows::core::PCWSTR;
 use crate::windows::Win32::Foundation::{CloseHandle, HANDLE};
 use crate::windows::Win32::System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject};
 
-const BOM: char = '\u{feff}';
+#[path = "ajustes_texto.rs"]
+mod texto;
+pub use texto::{caminho_padrao, interpretar, ler, pares, serializar};
+
 /// Bound UI waits. Never publish an unlocked read-modify-write.
 const TEMPO_TRAVA_MS: u32 = 250;
 
@@ -73,29 +76,6 @@ fn travar(nome: &str, espera_ms: u32) -> io::Result<TravaAjustes> {
 
 pub const FINDER_INSTANT_SEARCH: &str = "finder_busca_instantanea";
 
-/// `%APPDATA%\Shell\ajustes.txt` (o mesmo caminho do Shell). None se a variável não existir.
-pub fn caminho_padrao() -> Option<PathBuf> {
-    let appdata = std::env::var_os("APPDATA")?;
-    Some(PathBuf::from(appdata).join("Shell").join("ajustes.txt"))
-}
-
-/// Interpreta o texto inteiro do arquivo (igual ao ajarq::Ler). Separado da leitura para dar para testar sem disco.
-pub fn interpretar(texto: &str) -> BTreeMap<String, String> {
-    let mut out = BTreeMap::new();
-    let texto = texto.strip_prefix(BOM).unwrap_or(texto);
-    for linha in texto.lines() {
-        // lines() já tira o \n e o \r do fim; o C++ ainda corta os espaços do fim
-        let s = linha.trim_end_matches(' ');
-        if s.is_empty() || s.starts_with('#') {
-            continue;
-        }
-        if let Some(eq) = s.find('=') {
-            out.insert(s[..eq].to_string(), s[eq + 1..].to_string());
-        }
-    }
-    out
-}
-
 /// relogio_formato (issue #43) para os apps: "12", "24" ou "auto" (o formato do Windows). O mesmo que o Shell usa na
 /// barra de menus (shell::hora12); lido do ajustes.txt no máximo a cada 5 s.
 pub fn hora12() -> bool {
@@ -129,26 +109,6 @@ pub fn hora_curta(hora: u16, minuto: u16) -> String {
         x => x,
     };
     format!("{h}:{minuto:02} {}", if hora < 12 { "AM" } else { "PM" })
-}
-/// Lê o arquivo. Err se não abriu (o C++ devolve false). Bytes que não são UTF-8 viram U+FFFD em vez de falhar
-/// (o C++ com ccs=UTF-8 também não para no meio).
-pub fn ler(caminho: &Path) -> io::Result<BTreeMap<String, String>> {
-    let bytes = std::fs::read(caminho)?;
-    Ok(interpretar(&String::from_utf8_lossy(&bytes)))
-}
-
-/// O texto que o ajarq::Gravar escreveria (BOM + `chave=valor\n`, em ordem de chave como o std::map).
-
-pub fn serializar(m: &BTreeMap<String, String>) -> String {
-    let mut s = String::with_capacity(m.len() * 24 + 3);
-    s.push(BOM);
-    for (k, v) in m {
-        s.push_str(k);
-        s.push('=');
-        s.push_str(v);
-        s.push('\n');
-    }
-    s
 }
 
 /// Executa `f` sob a trava entre processos dos arquivos de ajustes/configuração.
