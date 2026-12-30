@@ -859,15 +859,16 @@ pub fn search(folded: &str, max: usize, cancelled: impl Fn() -> bool, out: &mut 
         return;
     }
     let ix = IDX.read().unwrap();
+    let max = max.min(ix.nodes.len());
     let fold = fold_table();
     // Min-heap of best `max` hits by (score, mtime, node_id) so we only keep O(max) candidates.
-    let mut heap: std::collections::BinaryHeap<std::cmp::Reverse<(i32, u64, u32)>> = std::collections::BinaryHeap::with_capacity(max.saturating_add(1));
+    let mut heap: std::collections::BinaryHeap<std::cmp::Reverse<(i32, u64, u32)>> = std::collections::BinaryHeap::with_capacity(max.min(256));
     for (i, n) in ix.nodes.iter().enumerate() {
+        if i & 0x3ff == 0 && cancelled() {
+            return;
+        }
         if n.parent == ROOT {
             continue;
-        }
-        if i & 0xFFFF == 0 && cancelled() {
-            return;
         }
         let s_ = &ix.names[n.name as usize..n.name as usize + n.len as usize];
         if pq.kind != KindFilter::Any && !matches_kind_u16(n.dir != 0, s_, pq.kind, fold) {
@@ -921,16 +922,16 @@ pub fn search(folded: &str, max: usize, cancelled: impl Fn() -> bool, out: &mut 
         let cand = (score, n.mtime, i as u32);
         if heap.len() < max {
             heap.push(std::cmp::Reverse(cand));
-        } else if let Some(&std::cmp::Reverse(worst)) = heap.peek() {
-            if cand > worst {
-                heap.pop();
-                heap.push(std::cmp::Reverse(cand));
+        } else if let Some(mut worst) = heap.peek_mut() {
+            if cand > worst.0 {
+                *worst = std::cmp::Reverse(cand);
             }
         }
     }
-    let mut top: Vec<(i32, u64, u32)> = heap.into_iter().map(|r| r.0).collect();
-    top.sort_by(|a, b| b.cmp(a));
-    for (score, _, id) in top {
+    if cancelled() {
+        return;
+    }
+    for std::cmp::Reverse((score, _, id)) in heap.into_sorted_vec() {
         let n = &ix.nodes[id as usize];
         out.push(Hit { path: path_of(&ix, id), name: name_of(&ix, n), dir: n.dir != 0, score });
     }
@@ -964,6 +965,20 @@ mod search_tests {
         f();
         *IDX.write().unwrap() = old;
         READY.store(old_ready, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn cancellation_is_observed_even_in_a_small_index_and_large_limits_are_safe() {
+        with_test_index(|| {
+            let mut out = Vec::new();
+            search("tax", 5, || true, &mut out);
+            assert!(out.is_empty());
+            search("tax", usize::MAX, || false, &mut out);
+            assert_eq!(out.len(), 2);
+            assert!(out[0].name.contains("2026"));
+            search("tax", 1, || true, &mut out);
+            assert_eq!(out.len(), 2);
+        });
     }
 
     #[test]

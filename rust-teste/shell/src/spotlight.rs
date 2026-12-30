@@ -658,9 +658,8 @@ fn free_height() -> f32 {
 pub fn fold(t: &str) -> String {
     smart::fold(t)
 }
-/// 0 = não casa. Começo do nome > começo de uma palavra > CamelCase > acrônimo > múltiplos termos > subcadeia > erro de 1 letra
-fn score(name: &str, q: &str) -> i32 {
-    smart::smart_score(name, q)
+fn atalho_lnk(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("lnk"))
 }
 fn eh_win(target: &str) -> bool {
     target.starts_with(WIN_PREFIXO)
@@ -1174,7 +1173,7 @@ fn search_files(gen: i32, q: String) {
         let mut hits = Vec::new();
         indice::search(&fq, 60, || gen != GEN.load(Ordering::Relaxed), &mut hits);
         for h in hits {
-            if h.name.to_lowercase().ends_with(".lnk") {
+            if atalho_lnk(&h.name) {
                 continue; // atalhos: os apps já aparecem
             }
             let detail = h.path.rsplit_once('\\').map(|x| x.0.to_string()).unwrap_or_default();
@@ -1186,6 +1185,7 @@ fn search_files(gen: i32, q: String) {
         }
         return;
     }
+    let mut matcher = smart::Matcher::new(&fq);
     if !shell::foto() {
         // índice ainda sendo feito: o do Windows Search
         let sql = format!("SELECT TOP 60 System.ItemUrl, System.ItemNameDisplay FROM SystemIndex WHERE System.FileName LIKE '%{}%' AND System.FileExtension <> '.lnk' ORDER BY System.DateModified DESC", comum::ado::like_escape(&q));
@@ -1196,7 +1196,7 @@ fn search_files(gen: i32, q: String) {
                 if let Ok(md) = std::fs::metadata(p) {
                     let name = p.rsplit('\\').next().unwrap_or(p).to_string();
                     let detail = p.rsplit_once('\\').map(|x| x.0.to_string()).unwrap_or_default();
-                    achou.push(Res { kind: kind_of(p, md.is_dir()), score: score(&name, &fq), name, target: p.to_string(), detail });
+                    achou.push(Res { kind: kind_of(p, md.is_dir()), score: matcher.score(&name), name, target: p.to_string(), detail });
                 }
             }
             gen == GEN.load(Ordering::Relaxed)
@@ -1213,24 +1213,35 @@ fn search_files(gen: i32, q: String) {
     let dirs = [&FOLDERID_Desktop, &FOLDERID_Documents, &FOLDERID_Downloads, &FOLDERID_Pictures, &FOLDERID_Music, &FOLDERID_Videos];
     let mut stack: Vec<(String, i32)> = dirs.iter().map(|id| (menubar::known_folder(id), 0)).filter(|d| !d.0.is_empty()).collect();
     let mut visitados = 0;
-    while let Some((d, depth)) = stack.pop() {
-        if gen != GEN.load(Ordering::Relaxed) || out.len() >= 60 || visitados > 20000 {
+    'pastas: while let Some((d, depth)) = stack.pop() {
+        if gen != GEN.load(Ordering::Relaxed) || out.len() >= 60 || visitados >= 20000 {
             break;
         }
         let Ok(rd) = std::fs::read_dir(&d) else { continue };
         for e in rd.flatten() {
+            if visitados >= 20000 || gen != GEN.load(Ordering::Relaxed) {
+                break 'pastas;
+            }
             visitados += 1;
             let name = e.file_name().to_string_lossy().into_owned();
             if name.starts_with('.') || name.eq_ignore_ascii_case("desktop.ini") {
                 continue;
             }
             let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
-            let path = format!("{d}\\{name}");
-            let sc = score(&name, &fq);
-            if sc > 0 && !name.to_lowercase().ends_with(".lnk") {
-                out.push(Res { kind: kind_of(&path, is_dir), name, target: path.clone(), detail: d.clone(), score: sc });
+            let sc = if atalho_lnk(&name) { 0 } else { matcher.score(&name) };
+            let expand = is_dir && depth < 3;
+            if sc == 0 && !expand {
+                continue;
             }
-            if is_dir && depth < 3 {
+            let path = format!("{d}\\{name}");
+            if sc > 0 {
+                out.push(Res { kind: kind_of(&path, is_dir), name, target: path.clone(), detail: d.clone(), score: sc });
+                if out.len() == 120 {
+                    out.sort_by(|a, b| b.score.cmp(&a.score));
+                    out.truncate(60);
+                }
+            }
+            if expand {
                 stack.push((path, depth + 1));
             }
         }
@@ -1529,45 +1540,28 @@ fn url_encode(q: &str) -> String {
     u
 }
 /// ["consulta",["s1","s2",...],...]: as strings do segundo item
-fn parse_suggestions(body: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let c: Vec<char> = body.chars().collect();
-    let Some(a) = c.iter().position(|&x| x == '[') else { return out };
-    let Some(b) = c[a + 1..].iter().position(|&x| x == '[').map(|p| p + a + 1) else { return out };
-    let mut i = b + 1;
-    while i < c.len() && c[i] != ']' {
-        if c[i] != '"' {
-            i += 1;
-            continue;
+fn parse_suggestions(body: &[u8]) -> Vec<String> {
+    use serde_json::Value;
+    let Ok(Value::Array(mut parts)) = serde_json::from_slice(body) else { return Vec::new() };
+    let Some(Value::Array(items)) = parts.get_mut(1).map(Value::take) else { return Vec::new() };
+    items.into_iter().filter_map(|item| {
+        let Value::String(mut s) = item else { return None };
+        if s.contains(['\r', '\n', '\t']) {
+            s = s.replace(['\r', '\n', '\t'], " ");
         }
-        let mut cur = String::new();
-        i += 1;
-        while i < c.len() && c[i] != '"' {
-            if c[i] == '\\' && i + 1 < c.len() {
-                i += 1;
-                match c[i] {
-                    'u' if i + 4 < c.len() => {
-                        let h: String = c[i + 1..i + 5].iter().collect();
-                        if let Some(ch) = u32::from_str_radix(&h, 16).ok().and_then(char::from_u32) {
-                            cur.push(ch);
-                        }
-                        i += 4;
-                    }
-                    'n' => cur.push(' '),
-                    e => cur.push(e),
-                }
-            } else {
-                cur.push(c[i]);
-            }
-            i += 1;
-        }
-        i += 1;
-        if !cur.is_empty() {
-            out.push(cur);
-        }
-    }
-    out
+        (!s.is_empty()).then_some(s)
+    }).collect()
 }
+
+#[test]
+fn sugestoes_so_leem_a_segunda_lista_e_preservam_unicode() {
+    let body = br#"["x[y",["a\nb","\ud83c\udf31",null,"",42,"[]"],["x"]]"#;
+    assert_eq!(parse_suggestions(body), ["a b", "🌱", "[]"]);
+    assert!(parse_suggestions(br#"["test",["unfinished"#).is_empty());
+    assert!(parse_suggestions(br#"["q",{},["ignore"]]"#).is_empty());
+    assert!(atalho_lnk("ícone.LnK") && !atalho_lnk("a.lnk.txt"));
+}
+
 fn fetch_suggestions(gen: i32, q: String) {
     std::thread::sleep(std::time::Duration::from_millis(120)); // espera a digitação parar um instante
     if gen != GEN.load(Ordering::Relaxed) {
@@ -1584,20 +1578,23 @@ fn fetch_suggestions(gen: i32, q: String) {
                 let req = WinHttpOpenRequest(con, w!("GET"), pc(&path), PCWSTR::null(), PCWSTR::null(), std::ptr::null(), WINHTTP_FLAG_SECURE);
                 if !req.is_null() {
                     if WinHttpSendRequest(req, None, None, 0, 0, 0).is_ok() && WinHttpReceiveResponse(req, std::ptr::null_mut()).is_ok() {
-                        let mut body: Vec<u8> = Vec::new();
-                        loop {
-                            let mut avail = 0u32;
-                            if WinHttpQueryDataAvailable(req, &mut avail).is_err() || avail == 0 || body.len() > 64 * 1024 {
+                        const MAX_BODY: usize = 64 * 1024;
+                        let mut body = Vec::new();
+                        let mut chunk = [0u8; 4096];
+                        while gen == GEN.load(Ordering::Relaxed) {
+                            let mut got = 0u32;
+                            if WinHttpReadData(req, chunk.as_mut_ptr().cast(), chunk.len() as u32, &mut got).is_err() {
                                 break;
                             }
-                            let mut chunk = vec![0u8; avail as usize];
-                            let mut got = 0u32;
-                            if WinHttpReadData(req, chunk.as_mut_ptr() as *mut c_void, avail, &mut got).is_err() || got == 0 {
+                            if got == 0 {
+                                sugg = parse_suggestions(&body);
+                                break;
+                            }
+                            if body.len() + got as usize > MAX_BODY {
                                 break;
                             }
                             body.extend_from_slice(&chunk[..got as usize]);
                         }
-                        sugg = parse_suggestions(&String::from_utf8_lossy(&body));
                     }
                     let _ = WinHttpCloseHandle(req);
                 }
@@ -1761,7 +1758,7 @@ fn build_mode() {
     match st.mode {
         1 => {
             let mut v: Vec<Res> = with_dados(|d| d.apps.iter().filter(|a| chip_allows(Kind::App, &a.name) && !launchpad::escondido(&a.name, &a.parsing)).map(|a| res(Kind::App, &a.name, &a.parsing, "", a.usage)).collect());
-            v.sort_by_key(|a| a.name.to_lowercase());
+            v.sort_by_cached_key(|a| a.name.to_lowercase());
             let ord = split_bar(&shell::setting("apps_ordem", ""));
             if !ord.is_empty() {
                 let rank: HashMap<&String, usize> = ord.iter().enumerate().map(|(k, n)| (n, k)).collect();
@@ -1769,10 +1766,12 @@ fn build_mode() {
             }
             // macOS 27 (Apps.png): a primeira fileira são os 7 mais usados, separada por uma linha fina
             if liquid::golden() && !st.apps_list && st.chip == 0 && v.len() > 14 {
-                let mut top = v.clone();
-                top.sort_by(|a, b| b.score.cmp(&a.score));
-                for r in top.into_iter().take(7) {
-                    push_res(r, RowType::App);
+                let mut top: Vec<_> = v.iter().enumerate().collect();
+                let order = |&(i, a): &(usize, &Res)| (std::cmp::Reverse(a.score), i);
+                top.select_nth_unstable_by_key(7, order);
+                top[..7].sort_unstable_by_key(order);
+                for &(_, r) in &top[..7] {
+                    push_res(r.clone(), RowType::App);
                     st.rows.last_mut().unwrap().sect = 7;
                 }
             }
@@ -2167,10 +2166,12 @@ fn rebuild() {
         }
         return;
     }
+    let mut matcher = smart::Matcher::new(&q);
+    let chars = q.chars().count();
     let mut apps_r: Vec<Res> = Vec::new();
     with_dados(|d| {
         for a in &d.apps {
-            let mut sc = score(&a.name, &q);
+            let mut sc = matcher.score(&a.name);
             if !a.words.is_empty() && sc < 95 {
                 // apelido: "settings" acha o Ajustes do Sistema
                 let pos = a.words.match_indices(q.as_str()).map(|m| m.0).find(|&p| p == 0 || a.words.as_bytes()[p - 1] == b' ');
@@ -2189,27 +2190,28 @@ fn rebuild() {
     });
     let mut set_r: Vec<Res> = Vec::new();
     for (name, words, id) in SETTINGS {
-        let mut sc = score(&tr(name), &q);
-        if sc == 0 {
-            sc = score(name, &q);
+        let translated = tr(name);
+        let mut sc = matcher.score(&translated);
+        if sc == 0 && translated != *name {
+            sc = matcher.score(name);
         }
-        if sc == 0 && q.chars().count() >= 3 && fold(words).contains(&q) {
+        if sc == 0 && chars >= 3 && fold(words).contains(&q) {
             sc = 40;
         }
         if sc > 0 {
-            set_r.push(res(Kind::Setting, &tr(name), id, "", sc));
+            set_r.push(res(Kind::Setting, &translated, id, "", sc));
         }
     }
-    if q.chars().count() >= 2 {
+    if chars >= 2 {
         // ajustes e ferramentas do Windows; o que já é um app com esse nome não repete
         let ja_app: BTreeSet<String> = apps_r.iter().map(|a| fold(&a.name)).collect();
         with_dados(|d| {
             for w in &d.win_items {
-                let mut sc = score(&w.pt, &q).max(score(&w.en, &q));
+                let mut sc = matcher.score(&w.pt).max(matcher.score(&w.en));
                 if sc < 55 && palavras_casam(&w.busca, &q) {
                     sc = 55;
                 }
-                if sc == 0 || (q.chars().count() < 3 && sc < 70) {
+                if sc == 0 || (chars < 3 && sc < 70) {
                     continue;
                 }
                 if ja_app.contains(&fold(&w.en)) || ja_app.contains(&fold(&w.pt)) {

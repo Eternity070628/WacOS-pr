@@ -23,16 +23,10 @@ pub struct InstantAnswer {
 
 /// Folds Portuguese/Latin accents and lowercases for accent-insensitive matching.
 pub fn fold(t: &str) -> String {
-    const FROM: &str = "áàâãäéèêëíìîïóòôõöúùûüçñşğı";
-    const TO: &str = "aaaaaeeeeiiiiooooouuuucnsgi";
-    t.to_lowercase()
-        .chars()
-        .filter(|&c| c != '\u{307}') // "İ" em minúscula vira "i" + ponto combinante
-        .map(|c| match FROM.chars().position(|f| f == c) {
-            Some(i) => TO.chars().nth(i).unwrap(),
-            None => c,
-        })
-        .collect()
+    if t.is_ascii() {
+        return t.to_ascii_lowercase();
+    }
+    t.to_lowercase().chars().filter(|&c| c != '\u{307}').map(fold_char).collect()
 }
 
 fn fold_char(c: char) -> char {
@@ -56,9 +50,9 @@ fn is_sep(c: char) -> bool {
 }
 
 /// Extracts word-start and CamelCase boundaries in the original string alongside folded chars.
-fn folded_chars_and_bounds(name: &str) -> (Vec<char>, Vec<bool>, String) {
-    let mut chars = Vec::new();
-    let mut bounds = Vec::new();
+fn folded_chars_and_bounds(name: &str, chars: &mut Vec<char>, bounds: &mut Vec<bool>) {
+    chars.clear();
+    bounds.clear();
     let mut prev_is_sep = true;
     let mut prev_is_lower = false;
     for raw in name.chars() {
@@ -72,8 +66,6 @@ fn folded_chars_and_bounds(name: &str) -> (Vec<char>, Vec<bool>, String) {
             prev_is_lower = raw.is_lowercase();
         }
     }
-    let acronym: String = chars.iter().zip(&bounds).filter(|&(_, &b)| b).map(|(&c, _)| c).collect();
-    (chars, bounds, acronym)
 }
 
 fn starts_with_chars(hay: &[char], needle: &[char]) -> bool {
@@ -107,7 +99,7 @@ fn edit_distance_le_one(a: &[char], b: &[char]) -> bool {
             return false;
         }
         // Check adjacent transposition
-        if i + 1 < la && j + 1 < lb && a[i] == b[j + 1] && a[i + 1] == b[j] {
+        if la == lb && i + 1 < la && j + 1 < lb && a[i] == b[j + 1] && a[i + 1] == b[j] {
             i += 2;
             j += 2;
         } else if la > lb {
@@ -130,66 +122,96 @@ fn compact_subseq(hay: &[char], needle: &[char]) -> bool {
     if needle.len() < 4 || needle.len() > hay.len() {
         return false;
     }
-    // Try starting from every matching position of needle[0]
-    for (start, &ch) in hay.iter().enumerate() {
-        if ch != needle[0] {
+    // A match can skip at most three characters. A long filename with
+    // repeated initials must not rescan the entire suffix at each position.
+    for start in 0..=hay.len() - needle.len() {
+        if hay[start] != needle[0] {
             continue;
         }
-        let mut qi = 1;
-        let mut end = start;
-        for (idx, &hc) in hay.iter().enumerate().skip(start + 1) {
-            if qi < needle.len() && hc == needle[qi] {
-                qi += 1;
-                end = idx;
-                if qi == needle.len() {
-                    break;
+        let mut matched = 1;
+        for &ch in &hay[start + 1..hay.len().min(start + needle.len() + 3)] {
+            if ch == needle[matched] {
+                matched += 1;
+                if matched == needle.len() {
+                    return true;
                 }
             }
-        }
-        if qi == needle.len() && (end - start + 1) <= needle.len() + 3 {
-            return true;
         }
     }
     false
 }
 
+/// Prepare one folded query for all apps, settings and filenames in a search.
+pub struct Matcher {
+    query: Vec<char>,
+    tokens: Vec<std::ops::Range<usize>>,
+    name: Vec<char>,
+    bounds: Vec<bool>,
+}
+
+impl Matcher {
+    pub fn new(folded: &str) -> Self {
+        let query: Vec<_> = folded.trim().chars().collect();
+        let mut tokens = Vec::new();
+        let mut start = 0;
+        for (i, c) in query.iter().enumerate() {
+            if c.is_whitespace() {
+                if i > start {
+                    tokens.push(start..i);
+                }
+                start = i + 1;
+            }
+        }
+        if !tokens.is_empty() && start < query.len() {
+            tokens.push(start..query.len());
+        }
+        Self { query, tokens, name: Vec::new(), bounds: Vec::new() }
+    }
+
+    pub fn score(&mut self, name: &str) -> i32 {
+        if self.query.is_empty() {
+            return 0;
+        }
+        folded_chars_and_bounds(name, &mut self.name, &mut self.bounds);
+        rank(&self.query, &self.tokens, &self.name, &self.bounds)
+    }
+}
+
+pub fn smart_score(name: &str, fq: &str) -> i32 {
+    Matcher::new(fq).score(name)
+}
+
 /// Smart name scorer preserving strict ranking order:
 /// 130 exact, 110 prefix, 90 word/CamelCase start, 85 multi-token word-start,
 /// 80 acronym, 65 multi-token anywhere, 55 substring, 45 single-typo, 40 compact subseq.
-pub fn smart_score(name: &str, fq: &str) -> i32 {
-    let qt = fq.trim();
-    if qt.is_empty() {
-        return 0;
-    }
-    let (nc, bounds, acronym) = folded_chars_and_bounds(name);
+fn rank(qc: &[char], tokens: &[std::ops::Range<usize>], nc: &[char], bounds: &[bool]) -> i32 {
     if nc.is_empty() {
         return 0;
     }
-    let qc: Vec<char> = qt.chars().collect();
     if nc == qc {
         return 130;
     }
-    if starts_with_chars(&nc, &qc) {
+    if starts_with_chars(nc, qc) {
         return 110;
     }
     for (i, &b) in bounds.iter().enumerate().skip(1) {
-        if b && starts_with_chars(&nc[i..], &qc) {
+        if b && starts_with_chars(&nc[i..], qc) {
             return 90;
         }
     }
 
     // Multi-token query ("vs code", "report b71")
-    let tokens: Vec<Vec<char>> = qt.split_whitespace().map(|t| t.chars().collect()).filter(|t: &Vec<char>| !t.is_empty()).collect();
     if tokens.len() >= 2 {
         let mut all_match = true;
         let mut all_word_starts = true;
-        for tok in &tokens {
+        for range in tokens {
+            let tok = &qc[range.clone()];
             let ws = bounds.iter().enumerate().any(|(i, &b)| b && starts_with_chars(&nc[i..], tok));
             if ws {
                 continue;
             }
             all_word_starts = false;
-            if find_chars(&nc, tok).is_none() {
+            if find_chars(nc, tok).is_none() {
                 all_match = false;
                 break;
             }
@@ -201,18 +223,19 @@ pub fn smart_score(name: &str, fq: &str) -> i32 {
     }
 
     // Acronym match ("vsc" -> "Visual Studio Code")
-    if qc.len() >= 2 && acronym.starts_with(qt) {
+    let acronym = nc.iter().zip(bounds).filter_map(|(&c, &is_start)| is_start.then_some(c));
+    if qc.len() >= 2 && acronym.take(qc.len()).eq(qc.iter().copied()) {
         return 80;
     }
 
     // Contiguous substring
-    if find_chars(&nc, &qc).is_some() {
+    if find_chars(nc, qc).is_some() {
         return 55;
     }
 
     // Bounded typo tolerance for single tokens >= 4 chars
     if qc.len() >= 4 {
-        if edit_distance_le_one(&nc, &qc) {
+        if edit_distance_le_one(nc, qc) {
             return 45;
         }
         // Also check individual words inside the name of len >= 4
@@ -223,7 +246,7 @@ pub fn smart_score(name: &str, fq: &str) -> i32 {
             }
             if let Some(ws) = w_start.take() {
                 let word = &nc[ws..i];
-                if word.len() >= 4 && edit_distance_le_one(word, &qc) {
+                if word.len() >= 4 && edit_distance_le_one(word, qc) {
                     return 45;
                 }
             }
@@ -233,11 +256,11 @@ pub fn smart_score(name: &str, fq: &str) -> i32 {
         }
         if let Some(ws) = w_start {
             let word = &nc[ws..];
-            if word.len() >= 4 && edit_distance_le_one(word, &qc) {
+            if word.len() >= 4 && edit_distance_le_one(word, qc) {
                 return 45;
             }
         }
-        if compact_subseq(&nc, &qc) {
+        if compact_subseq(nc, qc) {
             return 40;
         }
     }
@@ -882,6 +905,21 @@ pub fn instant_answer(raw_query: &str) -> Option<InstantAnswer> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn matcher_reuses_storage_and_keeps_multiword_and_typo_ranking() {
+        let mut matcher = Matcher::new("  code \t  visual ");
+        for _ in 0..3 {
+            assert_eq!(matcher.score("Visual Studio Code"), 85);
+            assert_eq!(matcher.score("Code"), 0);
+            assert_eq!(matcher.score(""), 0);
+        }
+        assert!(edit_distance_le_one(&['x', 'a', 'x', 'a', 'z'], &['a', 'x', 'a', 'z']));
+        assert_eq!(smart_score("xaxaz", "axaz"), 55);
+        assert_eq!(smart_score("axaz", "xaxaz"), 45);
+        assert_eq!(smart_score("a123bcd", "abcd"), 40);
+        assert_eq!(smart_score("a1234bcd", "abcd"), 0);
+    }
 
     #[test]
     fn smart_score_ranks_exact_prefix_word_camel_acronym_multi_typo() {
