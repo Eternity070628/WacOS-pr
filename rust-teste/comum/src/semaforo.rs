@@ -55,6 +55,10 @@ pub fn definir_externo(e: Estado) {
 pub fn ler_do_arquivo() -> Estado {
     crate::aparencia::do_arquivo()
 }
+/// Para quem já tem uma leitura completa, inclusive por um caminho alternativo.
+pub fn dos_ajustes(m: &std::collections::BTreeMap<String, String>) -> Estado {
+    crate::aparencia::Aparencia::ler(m).tema
+}
 /// Modo foto (--foto --tema=...): o tema fica fixo na memória, sem olhar o ajustes.txt da pessoa
 pub fn forcar(e: Estado) {
     FORCADO.store(e.bits(), Ordering::Relaxed);

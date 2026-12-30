@@ -2270,14 +2270,19 @@ pub fn barra_propria() -> bool {
     G_PROPRIA.load(Ordering::SeqCst) || prova_abas()
 }
 static G_INTEGRADA: AtomicBool = AtomicBool::new(false);
-fn opcoes_barra(texto: &str) -> (bool, bool) {
-    let ajustes = comum::ajustes::interpretar(texto);
-    let ligada = |k: &str| ajustes.get(k).is_some_and(|v| v == "1");
-    let direita = ligada("semaforos_direita");
-    (direita, !direita && ligada("barra_integrada"))
+type AjustesTema = std::collections::BTreeMap<String, String>;
+
+fn opcao_ativa(ajustes: &AjustesTema, chave: &str) -> bool {
+    ajustes.get(chave).is_some_and(|v| v == "1")
+}
+
+fn opcoes_barra(ajustes: &AjustesTema) -> (bool, bool) {
+    let direita = opcao_ativa(ajustes, "semaforos_direita");
+    (direita, !direita && opcao_ativa(ajustes, "barra_integrada"))
 }
 #[test]
 fn integrada_exige_opcao_explicita() {
+    let opcoes_barra = |t: &str| opcoes_barra(&comum::ajustes::interpretar(t));
     for texto in ["", "barra_integrada=0", "barra_integrada=10", "outra=barra_integrada=1", "barra_integrada=1\nbarra_integrada=0"] {
         assert!(!opcoes_barra(texto).1);
     }
@@ -2313,25 +2318,25 @@ fn ler_tema() {
     if buf.is_empty() {
         return; // o Shell está gravando (arquivo vazio por um instante): fica o que valia
     }
-    let (direita, integrada) = opcoes_barra(&String::from_utf8_lossy(&buf));
+    // Mesmo arquivo para a barra, os botões e os controles, inclusive em aplicativos
+    // com APPDATA privado. Uma linha de comentário ou um prefixo não ativa uma opção.
+    let ajustes = comum::ajustes::interpretar(&String::from_utf8_lossy(&buf));
+    let exe = exe_name();
+    let (direita, integrada) = opcoes_barra(&ajustes);
+    let tema = semaforo::dos_ajustes(&ajustes);
     G_INTEGRADA.store(integrada, Ordering::SeqCst);
-    let n = buf.len().min(8191);
-    let s = String::from_utf8_lossy(&buf[..n]);
-    G_TAHOE.store(s.contains("liquid_glass=1"), Ordering::SeqCst);
-    G_GOLDEN.store(s.contains("golden_gate=1"), Ordering::SeqCst);
-    G_PROPRIA.store(s.contains("barra_mac_propria=1"), Ordering::SeqCst);
+    G_TAHOE.store(tema.liquid, Ordering::SeqCst);
+    G_GOLDEN.store(tema.aqua, Ordering::SeqCst);
+    G_PROPRIA.store(opcao_ativa(&ajustes, "barra_mac_propria"), Ordering::SeqCst);
     G_DIREITA.store(direita, Ordering::SeqCst);
-    G_CANTOS_DWM.store(s.contains("cantos_dwm=1"), Ordering::SeqCst);
-    // O pool de leitura e os ganchos da DLL só compartilham a decisão para este processo.
-    G_MENU_NATIVO.store(usa_menu_nativo(&String::from_utf8_lossy(&buf), &exe_name()), Ordering::SeqCst);
-    // os controles do Mac dentro das janelas (controles.rs): controles_mac=0 desliga em todos, native_controls_apps
-    // deixa os controles do Windows só nos programas da lista; destaque= é a cor de destaque dos Ajustes
-    let (ligado, nativo, destaque) = opcoes_controles(&String::from_utf8_lossy(&buf), &exe_name());
+    G_CANTOS_DWM.store(opcao_ativa(&ajustes, "cantos_dwm"), Ordering::SeqCst);
+    G_MENU_NATIVO.store(usa_menu_nativo(&ajustes, &exe), Ordering::SeqCst);
+    let (ligado, nativo, destaque) = opcoes_controles(&ajustes, &exe);
     G_CTL_LIGADO.store(ligado, Ordering::SeqCst);
     G_CTL_NATIVO.store(nativo, Ordering::SeqCst);
     G_CTL_DESTAQUE.store(destaque, Ordering::SeqCst);
     // o tema dos botões (semaforo.h com SEMAFORO_SEM_ESPERA): lido aqui, fora da thread da janela
-    semaforo::definir_externo(semaforo::ler_do_arquivo());
+    semaforo::definir_externo(tema);
 }
 static G_MENU_NATIVO: AtomicBool = AtomicBool::new(false);
 static G_CTL_LIGADO: AtomicBool = AtomicBool::new(true);
@@ -2339,8 +2344,7 @@ static G_CTL_NATIVO: AtomicBool = AtomicBool::new(false);
 /// COLORREF da cor de destaque escolhida, ou u32::MAX no azul/multicor (cada tema fica com o próprio azul)
 static G_CTL_DESTAQUE: AtomicU32 = AtomicU32::new(u32::MAX);
 /// (controles_mac ligado, este exe em native_controls_apps, destaque em COLORREF ou u32::MAX)
-fn opcoes_controles(config: &str, exe: &str) -> (bool, bool, u32) {
-    let ajustes = comum::ajustes::interpretar(config);
+fn opcoes_controles(ajustes: &AjustesTema, exe: &str) -> (bool, bool, u32) {
     let ligado = ajustes.get("controles_mac").map_or(true, |v| v != "0");
     let nativo = !exe.is_empty() && ajustes.get("native_controls_apps").is_some_and(|l| l.split('|').any(|n| n.trim().eq_ignore_ascii_case(exe)));
     const CORES: [(&str, u32); 8] = [("roxo", 0x953D96), ("rosa", 0xF74F9E), ("vermelho", 0xE0383E), ("laranja", 0xF7821B), ("amarelo", 0xFCB827), ("verde", 0x62BA46), ("grafite", 0x8C8C8C), ("lavanda", 0x98A8D9)];
@@ -2350,6 +2354,7 @@ fn opcoes_controles(config: &str, exe: &str) -> (bool, bool, u32) {
 }
 #[test]
 fn opcoes_dos_controles() {
+    let opcoes_controles = |t: &str, exe: &str| opcoes_controles(&comum::ajustes::interpretar(t), exe);
     assert_eq!(opcoes_controles("", "notepad.exe"), (true, false, u32::MAX));
     assert_eq!(opcoes_controles("controles_mac=0", "notepad.exe").0, false);
     assert!(opcoes_controles("native_controls_apps=foo.exe|Notepad.exe", "notepad.exe").1);
@@ -2365,11 +2370,20 @@ pub fn controles_ligados() -> bool {
 pub fn controles_destaque() -> u32 {
     G_CTL_DESTAQUE.load(Ordering::SeqCst)
 }
-fn usa_menu_nativo(config: &str, exe: &str) -> bool {
-    let config = config.trim_start_matches('\u{feff}');
-    !exe.is_empty() && config.lines().rev().find_map(|l| l.strip_prefix("native_menu_apps=")).is_some_and(|lista| {
-        lista.trim_end_matches(' ').split('|').any(|nome| nome == exe)
-    })
+fn usa_menu_nativo(ajustes: &AjustesTema, exe: &str) -> bool {
+    !exe.is_empty() && ajustes.get("native_menu_apps").is_some_and(|lista| lista.split('|').any(|nome| nome == exe))
+}
+
+#[test]
+fn tema_longo_nao_confunde_comentarios_ou_chaves_parciais() {
+    let texto = format!("#cantos_dwm=1\noutra=barra_mac_propria=1\npreenchimento={}\nliquid_glass=1\ngolden_gate=1\ncantos_dwm=10\nnative_menu_apps=x.exe|y.exe\n", "中".repeat(4096));
+    let ajustes = comum::ajustes::interpretar(&texto);
+    let tema = semaforo::dos_ajustes(&ajustes);
+    assert!(tema.liquid && tema.aqua);
+    assert!(!opcao_ativa(&ajustes, "cantos_dwm"));
+    assert!(!opcao_ativa(&ajustes, "barra_mac_propria"));
+    assert!(usa_menu_nativo(&ajustes, "y.exe"));
+    assert!(!usa_menu_nativo(&ajustes, "z.exe"));
 }
 /// o exe deste programa está em native_menu_apps: a DLL não toca nos menus dele
 pub fn menu_nativo_app() -> bool {

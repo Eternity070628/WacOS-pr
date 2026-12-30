@@ -141,46 +141,56 @@ fn path_of(it: Option<&IShellItem>) -> String {
     }
 }
 fn file_name(p: &str) -> &str {
-    p.rsplit('\\').next().unwrap_or(p)
+    p.rsplit(['\\', '/']).next().unwrap_or(p)
 }
 /// o campo "Nome" do diálogo do Windows depois de escolher: um nome, ou vários entre aspas ("a.png" "b.png")
 fn nomes_do_campo(results: &[String]) -> String {
-    match results {
-        [um] => file_name(um).to_string(),
-        _ => results.iter().map(|r| format!("\"{}\"", file_name(r))).collect::<Vec<_>>().join(" "),
+    if let [um] = results {
+        return file_name(um).to_owned();
     }
+    let mut nomes = String::new();
+    for path in results {
+        if !nomes.is_empty() {
+            nomes.push(' ');
+        }
+        nomes.push('"');
+        nomes.push_str(file_name(path));
+        nomes.push('"');
+    }
+    nomes
 }
 /// "Texto|*.txt||Todos|*.*": os tipos como o Finder lê em --tipos. Um '|' no nome ou um padrão vazio se misturava com o
 /// separador: o padrão lido não servia para nenhum arquivo e a janela só mostrava pastas (issue #615)
 fn tipos_do_cmd(tipos: &[(String, String)]) -> String {
-    let um = |(nome, padrao): &(String, String)| {
-        let padrao = padrao.replace('|', ";");
-        let padrao = if padrao.trim_matches([' ', ';']).is_empty() { "*.*" } else { padrao.as_str() };
-        format!("{}|{padrao}", nome.replace('|', " "))
-    };
-    tipos.iter().map(um).collect::<Vec<_>>().join("||")
+    let mut cmd = String::new();
+    for (nome, padrao) in tipos {
+        if !cmd.is_empty() {
+            cmd.push_str("||");
+        }
+        cmd.extend(nome.chars().map(|c| if c == '|' { ' ' } else { c }));
+        cmd.push('|');
+        if padrao.trim_matches([' ', ';', '|', '\t', '\r', '\n']).is_empty() {
+            cmd.push_str("*.*");
+        } else {
+            cmd.extend(padrao.chars().map(|c| if c == '|' { ';' } else { c }));
+        }
+    }
+    cmd
 }
 /// aspas do jeito que o CommandLineToArgvW do Finder entende: barras antes de aspa dobram e aspas internas são escapadas
 /// (só pôr aspas em volta quebrava tudo com uma pasta "D:\": issue #19)
 fn q(s: &str) -> String {
-    let mut r = String::from("\"");
+    let mut r = String::with_capacity(s.len() + 2);
+    r.push('"');
     let mut bs = 0;
     for c in s.chars() {
-        if c == '\\' {
-            bs += 1;
-            continue;
-        }
         if c == '"' {
-            r.push_str(&"\\".repeat(bs * 2 + 1));
-            r.push('"');
-            bs = 0;
-            continue;
+            r.extend(std::iter::repeat_n('\\', bs + 1));
         }
-        r.push_str(&"\\".repeat(bs));
-        bs = 0;
         r.push(c);
+        bs = if c == '\\' { bs + 1 } else { 0 };
     }
-    r.push_str(&"\\".repeat(bs * 2));
+    r.extend(std::iter::repeat_n('\\', bs));
     r.push('"');
     r
 }
@@ -518,20 +528,24 @@ impl IFileDialog_Impl for $t {
                 return Err(Error::from(E_POINTER));
             }
             let specs = if n == 0 { &[] } else { unsafe { std::slice::from_raw_parts(s, n as usize) } };
-            let mut st = self.st.borrow_mut();
-            st.types.clear();
+            let mut types = Vec::with_capacity(specs.len());
             for f in specs {
                 let name = if f.pszName.is_null() { String::new() } else { unsafe { f.pszName.to_string().unwrap_or_default() } };
                 let spec = if f.pszSpec.is_null() { "*.*".to_string() } else { unsafe { f.pszSpec.to_string().unwrap_or_default() } };
-                st.types.push((name, spec));
+                types.push((name, spec));
             }
-            unsafe { self.inner.SetFileTypes(specs) }
+            // Só publique a nova lista quando o diálogo nativo a aceitar.
+            // Não mantenha um RefMut durante a chamada COM.
+            unsafe { self.inner.SetFileTypes(specs)? };
+            self.st.borrow_mut().types = types;
+            Ok(())
         })
     }
     fn SetFileTypeIndex(&self, i: u32) -> Result<()> {
         crate::guarda_com(|| {
+            unsafe { self.inner.SetFileTypeIndex(i)? };
             self.st.borrow_mut().type_index = i;
-            unsafe { self.inner.SetFileTypeIndex(i) }
+            Ok(())
         })
     }
     fn GetFileTypeIndex(&self) -> Result<u32> {
@@ -1161,6 +1175,15 @@ mod testes {
     fn um_nome_ou_varios_entre_aspas() {
         assert_eq!(nomes_do_campo(&[r"C:\a\x.png".into()]), "x.png");
         assert_eq!(nomes_do_campo(&[r"C:\a\x.png".into(), r"C:\a\y z.jpg".into()]), r#""x.png" "y z.jpg""#);
+    }
+    #[test]
+    fn nomes_e_filtros_nao_perdem_unicode_barras_ou_campos_vazios() {
+        assert_eq!(nomes_do_campo(&[]), "");
+        assert_eq!(nomes_do_campo(&["C:/a/图.png".into(), r"D:\z\a b".into()]), r#""图.png" "a b""#);
+        assert_eq!(le(&tipos_do_cmd(&[("图像".into(), " \t;| ".into()), ("Texto".into(), "*.txt".into())])), [("图像", "*.*"), ("Texto", "*.txt")]);
+        assert_eq!(super::q(""), "\"\"");
+        assert_eq!(super::q("D:\\"), "\"D:\\\\\"");
+        assert_eq!(super::q("a\\\"b"), "\"a\\\\\\\"b\"");
     }
     #[test]
     fn dll_get_class_object_rejects_null_pointers() {

@@ -20,14 +20,14 @@ pub(crate) struct Aparencia {
 }
 
 impl Aparencia {
-    fn ler(m: &BTreeMap<String, String>) -> Self {
-        let ativo = |k| ajustes::valor(m, k, "").starts_with('1');
+    pub(crate) fn ler(m: &BTreeMap<String, String>) -> Self {
+        let ativo = |k| ajustes::valor(m, k, "") == "1";
         let liquid = ativo("liquid_glass");
         let system1 = !liquid && ativo("system1");
         let nome = ajustes::valor(m, "destaque", "azul");
         Self {
             tema: Estado {
-                grafite: nome.starts_with("grafite"),
+                grafite: nome == "grafite",
                 aqua: liquid && ativo("golden_gate"),
                 liquid,
                 leopard: !liquid && !system1 && ativo("leopard"),
@@ -174,6 +174,8 @@ mod tests {
         assert!(b.tema.system1 && !b.tema.leopard && !b.tema.aqua && !b.direita && !b.sem_tinta);
         assert_eq!(b.destaque, "azul");
         assert!(ler("leopard=1").tema.leopard);
+        let c = ler("liquid_glass=10\nsemaforos_direita=1x\ndestaque=grafite2");
+        assert!(!c.tema.liquid && !c.direita && !c.tema.grafite);
     }
 
     #[test]
