@@ -109,9 +109,11 @@ impl Cliente {
     pub fn radio(&self, g: &GUID) -> Option<bool> {
         let r: WLAN_RADIO_STATE = unsafe { self.consultar(g, wlan_intf_opcode_radio_state).ok()? };
         let n = (r.dwNumberOfPhys as usize).min(r.PhyRadioState.len());
-        (n > 0).then(|| r.PhyRadioState[..n].iter().any(|p| {
-            p.dot11SoftwareRadioState == dot11_radio_state_on && p.dot11HardwareRadioState == dot11_radio_state_on
-        }))
+        (n > 0).then(|| {
+            r.PhyRadioState[..n]
+                .iter()
+                .any(|p| p.dot11SoftwareRadioState == dot11_radio_state_on && p.dot11HardwareRadioState == dot11_radio_state_on)
+        })
     }
 
     pub fn conexao(&self, g: &GUID) -> Result<Option<(String, u32)>, u32> {

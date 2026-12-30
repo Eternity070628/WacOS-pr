@@ -32,12 +32,7 @@ pub fn obter() -> Option<Arc<Wifi>> {
         return None;
     }
     if crate::modo_foto() {
-        return Some(Arc::new(Wifi {
-            placa: Some(GUID::zeroed()),
-            atual: "Home".into(),
-            perfis: Some(vec!["Home".into()]),
-            ..Default::default()
-        }));
+        return Some(Arc::new(Wifi { placa: Some(GUID::zeroed()), atual: "Home".into(), perfis: Some(vec!["Home".into()]), ..Default::default() }));
     }
     WIFI.obter(Duration::from_secs(2), ler, crate::rebuild)
 }
@@ -107,8 +102,14 @@ mod tests {
         let g = GUID::from_u128(1);
         let mut w = Wifi { placa: Some(g), ..Default::default() };
         w.redes.push(Rede {
-            ssid: "Home".into(), adapter: g, signal: 90, secure: true,
-            known: true, connected: false, auth: 0, profile: "Home".into(),
+            ssid: "Home".into(),
+            adapter: g,
+            signal: 90,
+            secure: true,
+            known: true,
+            connected: false,
+            auth: 0,
+            profile: "Home".into(),
         });
         let mut outra = Wifi { placa: Some(GUID::from_u128(2)), ..Default::default() };
         outra.estabilizar(Some(&w));

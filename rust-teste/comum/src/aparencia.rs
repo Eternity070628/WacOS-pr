@@ -2,9 +2,9 @@
 //! ver a mesma versão, mesmo quando o arquivo é trocado entre duas pinturas.
 use std::cell::Cell;
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::io;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, RwLock, TryLockError};
 use std::time::SystemTime;
 
@@ -151,8 +151,14 @@ mod tests {
                 cache.obter(t + dt, false, || panic!("leitura repetida"));
             }
             let mut n = 0;
-            cache.obter(t + 500, false, || { n += 1; None });
-            cache.obter(t + 500, true, || { n += 1; None });
+            cache.obter(t + 500, false, || {
+                n += 1;
+                None
+            });
+            cache.obter(t + 500, true, || {
+                n += 1;
+                None
+            });
             assert_eq!(n, 2);
         }
     }

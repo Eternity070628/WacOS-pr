@@ -80,7 +80,9 @@ impl Opcoes {
                 leitura: tf.GetReadingDirection(),
                 fluxo: tf.GetFlowDirection(),
                 tab: tf.GetIncrementalTabStop(),
-                corte, sinal, linhas,
+                corte,
+                sinal,
+                linhas,
                 reserva: f.GetFontFallback().ok(),
                 ultima: f.GetLastLineWrapping().as_bool(),
                 vertical: f.GetVerticalGlyphOrientation(),
@@ -102,8 +104,12 @@ struct Pedido<'a> {
 
 impl Pedido<'_> {
     fn chave(&self) -> Option<u64> {
-        if self.texto.is_empty() || self.texto.len() > MAX_TEXTO
-            || !self.largura.is_finite() || !self.altura.is_finite() || self.largura <= 0.0 || self.altura <= 0.0
+        if self.texto.is_empty()
+            || self.texto.len() > MAX_TEXTO
+            || !self.largura.is_finite()
+            || !self.altura.is_finite()
+            || self.largura <= 0.0
+            || self.altura <= 0.0
         {
             return None;
         }
@@ -144,8 +150,13 @@ impl<T> Entrada<T> {
     fn serve(&self, p: &Pedido, opcoes: &Opcoes) -> bool {
         // Colisões custam uma nova medida, nunca um rótulo errado. As referências
         // COM impedem a reutilização do endereço de um formato já liberado.
-        self.tf == *p.tf && self.dw == *p.dw && self.largura == p.largura && self.altura == p.altura
-            && self.topo == p.topo && &*self.texto == p.texto && &self.opcoes == opcoes
+        self.tf == *p.tf
+            && self.dw == *p.dw
+            && self.largura == p.largura
+            && self.altura == p.altura
+            && self.topo == p.topo
+            && &*self.texto == p.texto
+            && &self.opcoes == opcoes
     }
 }
 
@@ -181,22 +192,14 @@ impl<T> Cache<T> {
         if let Some(item) = self.itens.get_mut(&k) {
             return Some(std::mem::replace(item, entrada));
         }
-        let antigo = if self.itens.len() >= self.limite {
-            self.ordem.pop_front().and_then(|id| self.itens.remove(&id))
-        } else {
-            None
-        };
+        let antigo = if self.itens.len() >= self.limite { self.ordem.pop_front().and_then(|id| self.itens.remove(&id)) } else { None };
         self.ordem.push_back(k);
         self.itens.insert(k, entrada);
         antigo
     }
 }
 
-fn reutilizar<T: Clone + 'static>(
-    cache: &'static LocalKey<RefCell<Cache<T>>>,
-    p: &Pedido,
-    criar: impl FnOnce() -> Option<T>,
-) -> Option<T> {
+fn reutilizar<T: Clone + 'static>(cache: &'static LocalKey<RefCell<Cache<T>>>, p: &Pedido, criar: impl FnOnce() -> Option<T>) -> Option<T> {
     let k = p.chave()?;
     if !cache.with_borrow_mut(|c| c.admitir(k)) {
         return None;
@@ -208,8 +211,14 @@ fn reutilizar<T: Clone + 'static>(
     // Criação, desenho e liberação dos objetos ficam fora do empréstimo.
     let valor = criar()?;
     let e = Entrada {
-        dw: p.dw.clone(), tf: p.tf.clone(), texto: p.texto.into(), largura: p.largura, altura: p.altura,
-        topo: p.topo, opcoes, valor: valor.clone(),
+        dw: p.dw.clone(),
+        tf: p.tf.clone(),
+        texto: p.texto.into(),
+        largura: p.largura,
+        altura: p.altura,
+        topo: p.topo,
+        opcoes,
+        valor: valor.clone(),
     };
     drop(cache.with_borrow_mut(|c| c.inserir(k, e)));
     Some(valor)
@@ -232,8 +241,13 @@ pub fn altura(dw: &IDWriteFactory, tf: &IDWriteTextFormat, texto: &str, largura:
 /// A cor, origem, opacidade, transformação e recorte pertencem ao desenho,
 /// não ao layout. Só para DWRITE_MEASURING_MODE_NATURAL.
 pub fn desenhar(
-    rt: &ID2D1RenderTarget, dw: &IDWriteFactory, texto: &str, tf: &IDWriteTextFormat,
-    r: RectF, b: &ID2D1Brush, op: D2D1_DRAW_TEXT_OPTIONS,
+    rt: &ID2D1RenderTarget,
+    dw: &IDWriteFactory,
+    texto: &str,
+    tf: &IDWriteTextFormat,
+    r: RectF,
+    b: &ID2D1Brush,
+    op: D2D1_DRAW_TEXT_OPTIONS,
 ) {
     let p = Pedido { dw, tf, texto, largura: r.right - r.left, altura: r.bottom - r.top, topo: false };
     unsafe {
@@ -253,7 +267,17 @@ mod tests {
     pub(super) fn fonte() -> (IDWriteFactory, IDWriteTextFormat) {
         unsafe {
             let dw: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED).unwrap();
-            let tf = dw.CreateTextFormat(pc(&wz("Segoe UI")), None, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 14.0, pc(&wz("en-US"))).unwrap();
+            let tf = dw
+                .CreateTextFormat(
+                    pc(&wz("Segoe UI")),
+                    None,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    14.0,
+                    pc(&wz("en-US")),
+                )
+                .unwrap();
             (dw, tf)
         }
     }
@@ -330,11 +354,11 @@ mod tests {
 
     #[test]
     fn repintura_em_outro_alvo_mantem_pixels_cor_recorte_e_escala() {
+        use crate::{col, rf};
         use windows::Win32::Graphics::Direct2D::Common::*;
         use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
         use windows::Win32::Graphics::Imaging::*;
         use windows::Win32::System::Com::*;
-        use crate::{col, rf};
 
         unsafe {
             let ci = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
@@ -349,7 +373,9 @@ mod tests {
                         let props = D2D1_RENDER_TARGET_PROPERTIES {
                             r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
                             pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
-                            dpiX: dpi, dpiY: dpi, ..Default::default()
+                            dpiX: dpi,
+                            dpiY: dpi,
+                            ..Default::default()
                         };
                         let rt = d2d.CreateWicBitmapRenderTarget(&bmp, &props).unwrap();
                         let cor = if dpi == 96.0 { col(0.1, 0.3, 0.8, 1.0) } else { col(0.8, 0.1, 0.3, 0.8) };
