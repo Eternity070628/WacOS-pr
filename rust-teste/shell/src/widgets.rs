@@ -652,31 +652,51 @@ const RED: Cor = Cor { r: 1.0, g: 0.231, b: 0.188, a: 1.0 };
 type Dc = ID2D1DeviceContext;
 type Br = ID2D1SolidColorBrush;
 
+// Formatos privados para rótulos de uma linha. Nenhuma das três operações
+// abaixo altera o formato depois de publicá-lo.
+fn fonte_rotulo(size: f32, peso: DWRITE_FONT_WEIGHT, al: DWRITE_TEXT_ALIGNMENT, display: bool) -> Option<IDWriteTextFormat> {
+    #[derive(PartialEq)]
+    struct Fonte {
+        dw: IDWriteFactory,
+        familia: String,
+        idioma: usize,
+        tamanho: f32,
+        peso: DWRITE_FONT_WEIGHT,
+        al: DWRITE_TEXT_ALIGNMENT,
+    }
+    thread_local! {
+        static FONTES: std::cell::RefCell<std::collections::VecDeque<(Fonte, IDWriteTextFormat)>> = const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
+    }
+    let familia = if display { "SF Pro Display".to_owned() } else { ui::family() };
+    let k = Fonte { dw: ui::dw().clone(), familia, idioma: comum::idioma::current(), tamanho: size, peso, al };
+    if let Some(tf) = FONTES.with_borrow(|c| c.iter().find(|(f, _)| f == &k).map(|(_, f)| f.clone())) {
+        return Some(tf);
+    }
+    let tf = cjk::format(&k.dw, &k.familia, peso, DWRITE_FONT_STYLE_NORMAL, size, "pt-br")?;
+    let _ = cjk::alinhar(&tf, al);
+    unsafe { let _ = tf.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER); }
+    let _ = cjk::quebrar(&tf, DWRITE_WORD_WRAPPING_NO_WRAP);
+    FONTES.with_borrow_mut(|c| {
+        if c.len() == 48 {
+            c.pop_front();
+        }
+        c.push_back((k, tf.clone()));
+    });
+    Some(tf)
+}
+
 #[allow(clippy::too_many_arguments)]
 unsafe fn txt(dc: &Dc, br: &Br, s_: &str, size: f32, wgt: DWRITE_FONT_WEIGHT, al: DWRITE_TEXT_ALIGNMENT, r: RectF, cl: Cor, display: bool) {
-    let fam = if display { "SF Pro Display".to_string() } else { ui::family() };
-    let Some(tf) = cjk::format(ui::dw(), &fam, wgt, DWRITE_FONT_STYLE_NORMAL, size, "pt-br") else { return };
-    let _ = comum::cjk::alinhar(&tf, al);
-    let _ = tf.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-    let _ = comum::cjk::quebrar(&tf, DWRITE_WORD_WRAPPING_NO_WRAP);
+    let Some(tf) = fonte_rotulo(size, wgt, al, display) else { return };
     br.SetColor(&cl);
-    dc.DrawText(&w(s_), &tf, &r, br, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
+    comum::texto::desenhar(dc, ui::dw(), s_, &tf, r, br, D2D1_DRAW_TEXT_OPTIONS_NONE);
 }
 fn width(s_: &str, size: f32, wgt: DWRITE_FONT_WEIGHT) -> f32 {
-    cjk::format(ui::dw(), &ui::family(), wgt, DWRITE_FONT_STYLE_NORMAL, size, "pt-br").map(|tf| ui::text_width(&tf, s_)).unwrap_or(0.0)
+    fonte_rotulo(size, wgt, DWRITE_TEXT_ALIGNMENT_LEADING, false).map(|tf| ui::text_width(&tf, s_)).unwrap_or(0.0)
 }
-/// o texto que cabe em `max`, com reticências no fim
 fn corta(s_: &str, size: f32, wgt: DWRITE_FONT_WEIGHT, max: f32) -> String {
-    if width(s_, size, wgt) <= max {
-        return s_.to_string();
-    }
-    let mut v: Vec<char> = s_.chars().take(80).collect();
-    loop {
-        let t = format!("{}…", v.iter().collect::<String>().trim_end());
-        if v.pop().is_none() || width(&t, size, wgt) <= max {
-            return t;
-        }
-    }
+    let Some(tf) = fonte_rotulo(size, wgt, DWRITE_TEXT_ALIGNMENT_LEADING, false) else { return s_.into() };
+    comum::texto::abreviar(ui::dw(), &tf, s_, max)
 }
 fn round_caps() -> Option<ID2D1StrokeStyle> {
     unsafe { ui::d2d().CreateStrokeStyle(&D2D1_STROKE_STYLE_PROPERTIES { startCap: D2D1_CAP_STYLE_ROUND, endCap: D2D1_CAP_STYLE_ROUND, dashCap: D2D1_CAP_STYLE_ROUND, ..Default::default() }, None).ok() }

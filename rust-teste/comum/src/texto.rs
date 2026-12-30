@@ -13,6 +13,9 @@ use windows::Win32::Graphics::DirectWrite::*;
 
 use crate::{pt, w, RectF};
 
+mod corte;
+pub use corte::{abreviar, com_sufixo, fim_visivel};
+
 const MAX_TEXTO: usize = 256;
 const MEDIDAS_MAX: usize = 512;
 const DESENHOS_MAX: usize = 128;
@@ -229,7 +232,7 @@ mod tests {
     use super::*;
     use crate::{pc, wz};
 
-    fn fonte() -> (IDWriteFactory, IDWriteTextFormat) {
+    pub(super) fn fonte() -> (IDWriteFactory, IDWriteTextFormat) {
         unsafe {
             let dw: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED).unwrap();
             let tf = dw.CreateTextFormat(pc(&wz("Segoe UI")), None, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 14.0, pc(&wz("en-US"))).unwrap();

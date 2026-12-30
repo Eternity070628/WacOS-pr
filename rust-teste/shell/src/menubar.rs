@@ -1701,30 +1701,10 @@ unsafe fn gradient(rt: &ID2D1RenderTarget, stops: &[(f32, Cor)], a: Ponto, b: Po
 }
 /// a largura máxima do nome do app em negrito (issue #651): cabe qualquer nome de app de verdade
 const NOME_APP_MAX_W: f32 = 280.0;
-/// o texto inteiro, ou cortado com "…" para caber em max_w
-fn cortar_largura(tf: &IDWriteTextFormat, t: &str, max_w: f32) -> String {
-    if ui::text_width(tf, t) <= max_w {
-        return t.to_string();
-    }
-    let cs: Vec<char> = t.chars().collect();
-    let com_reticencias = |n: usize| format!("{}…", cs[..n].iter().collect::<String>().trim_end());
-    // busca binária no número de letras que cabem com o "…"
-    let (mut lo, mut hi) = (0usize, cs.len());
-    while lo < hi {
-        let mid = (lo + hi).div_ceil(2);
-        if ui::text_width(tf, &com_reticencias(mid)) <= max_w {
-            lo = mid;
-        } else {
-            hi = mid - 1;
-        }
-    }
-    com_reticencias(lo)
-}
 unsafe fn txt(rt: &ID2D1RenderTarget, t: &str, tf: &IDWriteTextFormat, r: RectF, b: &ID2D1SolidColorBrush) {
-    let w_ = w(t);
     // Sequoia: as maiúsculas de 6 a 15 numa barra de 24 (1 acima do centro), como no print do Mac
     let r = if tema_seq() { rf(r.left, r.top - 1.0, r.right, r.bottom - 1.0) } else { r };
-    rt.DrawText(&w_, tf, &r, b, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
+    comum::texto::desenhar(rt, ui::dw(), t, tf, r, b, D2D1_DRAW_TEXT_OPTIONS_NONE);
 }
 unsafe fn draw_battery(
     rt: &ID2D1RenderTarget,
@@ -2203,7 +2183,7 @@ unsafe fn render_on(rt: &ID2D1RenderTarget, bar: HWND, wd: f32, hd: f32, sc: f32
     x += logo_w;
     // issue #651: o nome vem da descrição do .exe, que em alguns programas é uma frase inteira ("A free,
     // creator-focused screen recorder with..."); sem limite ele passava por baixo dos ícones da direita
-    let app_name = cortar_largura(&tf_b, &s().app_name, NOME_APP_MAX_W);
+    let app_name = comum::texto::abreviar(ui::dw(), &tf_b, &s().app_name, NOME_APP_MAX_W);
     // Sequoia: 11 de cada lado do nome do app e dos menus (23 entre os títulos), o texto no meio do fundo; o nome
     // começa a 54,5 da borda, então o fundo dele começa 3,5 antes do fim do da maçã (só um aparece por vez)
     let menu_pad = if seq { 11.0 } else { 10.0 };
@@ -2286,11 +2266,7 @@ unsafe fn render_on(rt: &ID2D1RenderTarget, bar: HWND, wd: f32, hd: f32, sc: f32
         if !t.is_empty() {
             const MAX_W: f32 = 260.0;
             if ui::text_width(&tf_n, &t) > MAX_W {
-                let mut corte: Vec<char> = t.chars().collect();
-                while !corte.is_empty() && ui::text_width(&tf_n, &format!("{}…", corte.iter().collect::<String>())) > MAX_W {
-                    corte.pop();
-                }
-                t = format!("{}…", corte.iter().collect::<String>());
+                t = comum::texto::com_sufixo(ui::dw(), &tf_n, &t, "…", MAX_W);
             }
             let w_ = ui::text_width(&tf_n, &t).min(MAX_W) + 2.0 * padd;
             if r - w_ > lim_d {

@@ -2747,10 +2747,7 @@ fn label_geom(lab: i32) -> Option<LabelBox> {
     }
     const MAXW: f32 = 250.0;
     if tw > MAXW {
-        while t.chars().count() > 1 && ui::text_width(&tf, &(t.clone() + "…")) + 22.0 > MAXW {
-            t.pop();
-        }
-        t.push('…');
+        t = comum::texto::com_sufixo(ui::dw(), &tf, &t, "…", MAXW - 22.0);
         tw = ui::text_width(&tf, &t) + 22.0;
     }
     let tip = to_win(it.cx, baseline - it.size - 7.5);

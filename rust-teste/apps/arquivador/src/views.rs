@@ -637,17 +637,15 @@ fn compact_path(path: &Path, width: f32) -> String {
     }
     let file = path.file_name().unwrap_or_default().to_string_lossy();
     let suffix = format!("…\\{file}");
-    let mut prefix = String::new();
-    if let Some(parent) = path.parent() {
-        for c in parent.to_string_lossy().chars() {
-            prefix.push(c);
-            if ui::text_w(&font, &format!("{prefix}{suffix}")) > width {
-                prefix.pop();
-                break;
-            }
+    if ui::text_w(&font, &suffix) > width {
+        let restante = width - ui::text_w(&font, "…");
+        if restante <= 0.0 {
+            return String::new();
         }
+        return format!("…{}", comum::texto::fim_visivel(ui::dw(), &font, &file, restante));
     }
-    format!("{prefix}{suffix}")
+    let parent = path.parent().map(Path::to_string_lossy).unwrap_or_default();
+    comum::texto::com_sufixo(ui::dw(), &font, &parent, &suffix, width)
 }
 
 pub(super) fn status_bar(w: f32, h: f32) {

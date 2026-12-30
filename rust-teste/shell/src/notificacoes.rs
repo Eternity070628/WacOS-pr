@@ -1222,11 +1222,7 @@ fn dentro(r: RectF, x: f32, y: f32) -> bool {
 }
 /// a parte final de `s` que cabe em `larg` (o campo mostra o fim do que está sendo digitado)
 fn fim_visivel<'a>(tb: &IDWriteTextFormat, s: &'a str, larg: f32) -> &'a str {
-    let mut i = 0;
-    while i < s.len() && text_w(tb, &s[i..]) > larg {
-        i += s[i..].chars().next().map_or(1, |c| c.len_utf8());
-    }
-    &s[i..]
+    comum::texto::fim_visivel(ui::dw(), tb, s, larg)
 }
 // ================= layout com animação: cada peça tem uma chave e anda com mola até o lugar novo
 fn layout() -> Vec<El> {
