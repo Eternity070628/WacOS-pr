@@ -22,6 +22,7 @@ use comum::windows::Win32::Graphics::Direct2D::Common::*;
 use comum::windows::Win32::Graphics::Direct2D::*;
 use comum::windows::Win32::Graphics::DirectWrite::*;
 use comum::windows::Win32::Graphics::Dwm::*;
+use comum::windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use comum::windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, PAINTSTRUCT};
 use comum::windows::Win32::Graphics::Imaging::*;
 use comum::windows::Win32::System::Com::*;
@@ -221,6 +222,7 @@ struct Dados {
     wake: bool,
 }
 static DADOS: Mutex<Dados> = Mutex::new(Dados { data: Vec::new(), avisos: Vec::new(), logos: BTreeMap::new(), to_remove: Vec::new(), access: -1, wake: false });
+static LOGOS_REV: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static CV: Condvar = Condvar::new();
 static RAPIDO_ATE: AtomicU32 = AtomicU32::new(0);
 static WND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
@@ -422,6 +424,9 @@ fn worker() {
                     for (a, p) in &logos {
                         d.logos.insert(a.clone(), p.clone());
                     }
+                    if !logos.is_empty() {
+                        LOGOS_REV.store(d.logos.len(), Ordering::Relaxed);
+                    }
                 }
                 for (_, fid) in fresh_notes {
                     wnd_post(WM_NC_NEW, fid as isize);
@@ -439,7 +444,10 @@ fn worker() {
                 d.data = combined;
                 DATA_REV.fetch_add(1, Ordering::Relaxed);
                 d.access = access;
-                d.logos.extend(logos);
+                if !logos.is_empty() {
+                    d.logos.extend(logos);
+                    LOGOS_REV.store(d.logos.len(), Ordering::Relaxed);
+                }
             }
             wnd_post(WM_NC_DATA, 0);
         }
@@ -528,7 +536,7 @@ struct Spring1 {
 }
 #[derive(Clone)]
 struct Anim {
-    el: El,
+    el: Rc<El>,
     l: Spring1,
     t: Spring1,
     r: Spring1,
@@ -564,6 +572,14 @@ struct Glass {
     tint: CompositionColorBrush,
     cut: InsetClip,
     blur: SpriteVisual,
+    frost: Option<Option<backdrop::FrostStyle>>,
+    visible: bool,
+    opacity: f32,
+    top_inset: f32,
+    offset: (f32, f32),
+    size: (f32, f32),
+    radius: f32,
+    tint_color: Option<Color>,
 }
 #[derive(Default)]
 struct GlassHost {
@@ -591,9 +607,19 @@ struct N {
     last_frame: f64,
     click_at: u32,
     snap: bool,
+    layout_rev: Option<(u64, usize)>,
     running: bool,
     frame_msg_at: f64,
+    anim_watchdog_at: f64,
     tf: Option<[IDWriteTextFormat; 6]>,
+    widget_tf: [Option<(i32, IDWriteTextFormat)>; 3],
+    when_cache_key: (i64, usize, u64, Option<i64>),
+    when_cache: HashMap<i64, (Rc<str>, f32)>,
+    card_atlas_sig: (i32, bool, u8, u32, bool, i64, usize, u64, usize, u32),
+    card_atlas_geom: (i32, u32),
+    card_atlas: Option<ID2D1Bitmap1>,
+    card_slots: [Option<CardSlot>; ATLAS_SLOTS],
+    card_frame: u64,
     groups: Rc<[Group]>,
     expanded: BTreeSet<String>,
     show_all: bool,
@@ -661,9 +687,19 @@ fn n() -> &'static mut N {
         last_frame: 0.0,
         click_at: 0,
         snap: false,
+        layout_rev: None,
         running: false,
         frame_msg_at: 0.0,
+        anim_watchdog_at: 0.0,
         tf: None,
+        widget_tf: [None, None, None],
+        when_cache_key: (0, 0, 0, None),
+        when_cache: HashMap::new(),
+        card_atlas_sig: (0, false, 0, 0, false, 0, 0, 0, 0, 0),
+        card_atlas_geom: (0, 0),
+        card_atlas: None,
+        card_slots: [None; ATLAS_SLOTS],
+        card_frame: 0,
         groups: Rc::default(),
         expanded: BTreeSet::new(),
         show_all: false,
@@ -737,6 +773,8 @@ fn grouped(mut data: Vec<Note>) -> Rc<[Group]> {
 
 fn rebuild() {
     let st = n();
+    st.layout_rev = None;
+    st.card_slots.fill(None);
     let data = {
         let d = DADOS.lock().unwrap();
         st.access_ui = d.access;
@@ -831,15 +869,17 @@ fn ucol(t: Cor) -> Color {
 /// um retângulo de vidro (DIP, com a transformação da superfície); cut_top: só abaixo dessa linha (camadas da pilha)
 unsafe fn glass_rect(dc: &ID2D1DeviceContext, r: RectF, radius: f32, tint: Cor, alpha: f32, cut_top: f32) {
     let st = n();
-    let k = sc();
-    // "Animações líquidas": o vidro do cartão apertado incha e estica para o dedo junto com a luz do cartão (o mesmo
-    // toque do draw_card: a mesma chave pelo retângulo)
     let r = if comum::liquido::em_tudo() && st.foto.is_none() {
         let rt_: ID2D1RenderTarget = dc.cast().unwrap();
         comum::kit::aperto_em_vidro(&rt_, r).map(|x| x.0).unwrap_or(r)
     } else {
         r
     };
+    glass_rect_shaped(dc, r, radius, tint, alpha, cut_top);
+}
+unsafe fn glass_rect_shaped(dc: &ID2D1DeviceContext, r: RectF, radius: f32, tint: Cor, alpha: f32, cut_top: f32) {
+    let st = n();
+    let k = sc();
     if st.foto.is_some() {
         // na foto: o fundo desfocado do papel de parede, com a mesma tinta
         let clip = cut_top > r.top;
@@ -848,7 +888,7 @@ unsafe fn glass_rect(dc: &ID2D1DeviceContext, r: RectF, radius: f32, tint: Cor, 
         }
         let fade = alpha < 0.999;
         if fade {
-            let lp = D2D1_LAYER_PARAMETERS1 { contentBounds: rf(-1e7, -1e7, 1e7, 1e7), geometricMask: std::mem::ManuallyDrop::new(None), maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, maskTransform: mat::ident(), opacity: alpha, opacityBrush: std::mem::ManuallyDrop::new(None), layerOptions: D2D1_LAYER_OPTIONS1_NONE };
+            let lp = D2D1_LAYER_PARAMETERS1 { contentBounds: rf(r.left - 4.0, r.top - 4.0, r.right + 4.0, r.bottom + 4.0), geometricMask: std::mem::ManuallyDrop::new(None), maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, maskTransform: mat::ident(), opacity: alpha, opacityBrush: std::mem::ManuallyDrop::new(None), layerOptions: D2D1_LAYER_OPTIONS1_NONE };
             dc.PushLayer(&lp, None);
         }
         backdrop::foto_vidro(dc, r, radius, tint);
@@ -885,12 +925,11 @@ unsafe fn glass_rect(dc: &ID2D1DeviceContext, r: RectF, radius: f32, tint: Cor, 
         if h.used == h.pool.len() {
             let outer = comp.CreateContainerVisual()?;
             outer.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
-            let cut = comp.CreateInsetClip()?;
-            outer.SetClip(&cut)?;
+            let cut_clip = comp.CreateInsetClip()?;
+            outer.SetClip(&cut_clip)?;
             let body = comp.CreateContainerVisual()?;
             let blur = comp.CreateSpriteVisual()?;
             blur.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
-            blur.SetBrush(&comp.CreateHostBackdropBrush()?)?;
             let tv = comp.CreateSpriteVisual()?;
             tv.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
             let tint_b = comp.CreateColorBrush()?;
@@ -901,24 +940,74 @@ unsafe fn glass_rect(dc: &ID2D1DeviceContext, r: RectF, radius: f32, tint: Cor, 
             body.SetClip(&comp.CreateGeometricClipWithGeometry(&geo)?)?;
             outer.Children()?.InsertAtTop(&body)?;
             root.Children()?.InsertAtTop(&outer)?;
-            h.pool.push(Glass { outer, body, geo, tint: tint_b, cut, blur });
+            h.pool.push(Glass {
+                outer,
+                body,
+                geo,
+                tint: tint_b,
+                cut: cut_clip,
+                blur,
+                frost: None,
+                visible: true,
+                opacity: f32::NAN,
+                top_inset: f32::NAN,
+                offset: (f32::NAN, f32::NAN),
+                size: (f32::NAN, f32::NAN),
+                radius: f32::NAN,
+                tint_color: None,
+            });
         }
-        let g = &h.pool[h.used];
+        let g = &mut h.pool[h.used];
         h.used += 1;
-        g.outer.SetIsVisible(true)?;
-        if liquid::on() {
-            if let Some(f) = backdrop::frost() {
-                g.blur.SetBrush(&f)?; // Tahoe: o mesmo fosco + vibrância do Dock
+        if !g.visible {
+            g.outer.SetIsVisible(true)?;
+            g.visible = true;
+        }
+        // Cada visual compartilha o mesmo pincel do compositor e só o troca quando o estilo muda.
+        let frost = liquid::on().then(backdrop::frost_style);
+        if g.frost != Some(frost) {
+            if frost.is_none() {
+                if let Some(hb) = backdrop::host_backdrop() {
+                    g.blur.SetBrush(&hb)?;
+                    g.frost = Some(None);
+                }
+            } else if let Some(brush) = backdrop::frost() {
+                g.blur.SetBrush(&brush)?;
+                g.frost = Some(frost);
             }
         }
-        g.outer.SetOpacity(alpha.clamp(0.0, 1.0))?;
-        g.cut.SetTopInset(cut.max(0.0))?;
-        g.body.SetOffset(Vector3 { X: pr.left, Y: pr.top, Z: 0.0 })?;
-        let sz = Vector2 { X: pr.right - pr.left, Y: pr.bottom - pr.top };
-        g.body.SetSize(sz)?;
-        g.geo.SetSize(sz)?;
-        g.geo.SetCornerRadius(Vector2 { X: radius * k, Y: radius * k })?;
-        g.tint.SetColor(ucol(tint))?;
+        let opacity = alpha.clamp(0.0, 1.0);
+        if g.opacity != opacity {
+            g.outer.SetOpacity(opacity)?;
+            g.opacity = opacity;
+        }
+        let top_inset = cut.max(0.0);
+        if g.top_inset != top_inset {
+            g.cut.SetTopInset(top_inset)?;
+            g.top_inset = top_inset;
+        }
+        let offset = (pr.left, pr.top);
+        if g.offset != offset {
+            g.body.SetOffset(Vector3 { X: offset.0, Y: offset.1, Z: 0.0 })?;
+            g.offset = offset;
+        }
+        let size = (pr.right - pr.left, pr.bottom - pr.top);
+        if g.size != size {
+            let sz = Vector2 { X: size.0, Y: size.1 };
+            g.body.SetSize(sz)?;
+            g.geo.SetSize(sz)?;
+            g.size = size;
+        }
+        let corner = radius * k;
+        if g.radius != corner {
+            g.geo.SetCornerRadius(Vector2 { X: corner, Y: corner })?;
+            g.radius = corner;
+        }
+        let c = ucol(tint);
+        if g.tint_color != Some(c) {
+            g.tint.SetColor(c)?;
+            g.tint_color = Some(c);
+        }
         Ok(())
     })();
 }
@@ -942,8 +1031,11 @@ fn glass_end() {
         return;
     }
     let h = host();
-    for g in h.pool.iter().skip(h.used) {
-        let _ = g.outer.SetIsVisible(false);
+    for g in h.pool.iter_mut().skip(h.used) {
+        if g.visible {
+            let _ = g.outer.SetIsVisible(false);
+            g.visible = false;
+        }
     }
 }
 // ---- véu suave atrás da Central de Notificações (desfoque leve + degradê suave na borda esquerda)
@@ -1179,6 +1271,29 @@ fn cor_solta() -> Cor {
         col(1.0, 1.0, 1.0, 0.97)
     }
 }
+fn when_cached(ft: i64, ttime: &IDWriteTextFormat) -> (Rc<str>, f32) {
+    if ft == 0 {
+        return (Rc::from(""), 0.0);
+    }
+    let foto_ft = comum::foto_filetime().map(|f| ((f.dwHighDateTime as i64) << 32) | f.dwLowDateTime as i64);
+    let now_min = now_ft() / 600_000_000;
+    let key = (now_min, comum::idioma::current(), shell::geracao(), foto_ft);
+    let st = n();
+    if st.when_cache_key != key {
+        st.when_cache_key = key;
+        st.when_cache.clear();
+    }
+    if let Some(hit) = st.when_cache.get(&ft) {
+        return (Rc::clone(&hit.0), hit.1);
+    }
+    let s: Rc<str> = when(ft).into();
+    let w_ = text_w(ttime, &s);
+    if st.when_cache.len() >= 256 {
+        st.when_cache.clear();
+    }
+    st.when_cache.insert(ft, (Rc::clone(&s), w_));
+    (s, w_)
+}
 #[allow(clippy::too_many_arguments)]
 unsafe fn text(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, s: &str, tf: &IDWriteTextFormat, r: RectF, c: Cor, al: DWRITE_TEXT_ALIGNMENT, shadow: bool) {
     if s.is_empty() {
@@ -1195,6 +1310,22 @@ unsafe fn text(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, s: &str, tf: 
     br.SetColor(&c);
     comum::texto::desenhar(dc, ui::dw(), s, tf, r, br, D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
 }
+#[allow(clippy::too_many_arguments)]
+unsafe fn text_tam(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, s: &str, tf: &IDWriteTextFormat, x: f32, y: f32, w_: f32, h: f32, c: Cor, al: DWRITE_TEXT_ALIGNMENT, shadow: bool) {
+    if s.is_empty() || w_ <= 0.0 || h <= 0.0 {
+        return;
+    }
+    let _ = comum::cjk::alinhar(tf, al);
+    let _ = tf.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    if shadow {
+        for (dy, a) in [(1.0, 0.22), (0.0, 0.10)] {
+            br.SetColor(&col(0.0, 0.0, 0.0, a * c.a));
+            comum::texto::desenhar_tam(dc, ui::dw(), s, tf, pt(x, y + dy), w_, h, br, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        }
+    }
+    br.SetColor(&c);
+    comum::texto::desenhar_tam(dc, ui::dw(), s, tf, pt(x, y), w_, h, br, D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+}
 const LEAD: DWRITE_TEXT_ALIGNMENT = DWRITE_TEXT_ALIGNMENT_LEADING;
 const CENTER: DWRITE_TEXT_ALIGNMENT = DWRITE_TEXT_ALIGNMENT_CENTER;
 fn text_w(tf: &IDWriteTextFormat, s: &str) -> f32 {
@@ -1209,12 +1340,30 @@ fn body(nt: &Note) -> (Option<IDWriteTextLayout>, i32) {
     let mut e = (None, 0);
     if !nt.body.is_empty() {
         let w_ = CARD_W - TEXT_X - PAD_R;
+        let utf16 = w(&nt.body);
         unsafe {
-            if let Ok(lay) = ui::dw().CreateTextLayout(&w(&nt.body), &tf(TF_BODY), w_, 10000.0) {
+            if let Ok(mut lay) = ui::dw().CreateTextLayout(&utf16, &tf(TF_BODY), w_, 10000.0) {
                 let mut m = DWRITE_TEXT_METRICS::default();
                 let _ = lay.GetMetrics(&mut m);
                 let lines = (m.lineCount as i32).clamp(1, MAX_LINES);
-                let _ = lay.SetMaxHeight(lines as f32 * LINE_H);
+                let max_h = lines as f32 * LINE_H;
+                if m.lineCount > MAX_LINES as u32 {
+                    let mut lm = vec![DWRITE_LINE_METRICS::default(); m.lineCount as usize];
+                    let mut actual = 0u32;
+                    if lay.GetLineMetrics(Some(&mut lm), &mut actual).is_ok() && actual as usize >= MAX_LINES as usize {
+                        let visible_units: usize = lm[..MAX_LINES as usize].iter().map(|x| x.length as usize).sum();
+                        let mut keep = (visible_units + 32).min(utf16.len());
+                        if keep < utf16.len() && (0xDC00..=0xDFFF).contains(&utf16[keep]) {
+                            keep += 1;
+                        }
+                        if keep < utf16.len() {
+                            if let Ok(short_lay) = ui::dw().CreateTextLayout(&utf16[..keep], &tf(TF_BODY), w_, max_h) {
+                                lay = short_lay;
+                            }
+                        }
+                    }
+                }
+                let _ = lay.SetMaxHeight(max_h);
                 e = (Some(lay), lines);
             }
         }
@@ -1421,10 +1570,11 @@ fn sync(els: &[El]) {
     for e in els {
         st.order.push(e.key.clone());
         let snap = st.snap;
+        let el_rc = Rc::new(e.clone());
         let a = st.anim.entry(e.key.clone()).or_insert_with(|| {
             let f = if let (Some(fr), false) = (e.from, snap) { fr } else { e.r };
             Anim {
-                el: e.clone(),
+                el: Rc::clone(&el_rc),
                 l: Spring1 { x: f.left, v: 0.0 },
                 t: Spring1 { x: f.top, v: 0.0 },
                 r: Spring1 { x: f.right, v: 0.0 },
@@ -1436,7 +1586,7 @@ fn sync(els: &[El]) {
                 from_top: e.from.map(|f| f.top).unwrap_or(0.0),
             }
         });
-        a.el = e.clone();
+        a.el = el_rc;
         a.live = true;
         if e.group >= 0 {
             if let Some(t) = top_of_group.get(&e.group) {
@@ -1454,7 +1604,7 @@ fn sync(els: &[El]) {
         if !a.anchor.is_empty() {
             if let Some(t) = els.iter().find(|e| e.key == a.anchor) {
                 let h = a.el.r.bottom - a.el.r.top;
-                a.el.r = rf(t.r.left, t.r.top, t.r.right, t.r.top + h);
+                Rc::make_mut(&mut a.el).r = rf(t.r.left, t.r.top, t.r.right, t.r.top + h);
             }
         }
     }
@@ -1547,7 +1697,7 @@ fn icon_for(dc: &ID2D1DeviceContext, g: &Group) -> Option<ID2D1Bitmap> {
     // logo ainda não lido da última vez: a procura inteira (arquivos, ícone do Shell) só de novo quando chegar logo novo;
     // antes ela se repetia a cada quadro da animação do painel
     static ESPERA: comum::Global<Option<std::collections::HashMap<String, usize>>> = comum::Global::new(None);
-    let n_logos = DADOS.lock().unwrap().logos.len();
+    let n_logos = LOGOS_REV.load(Ordering::Relaxed);
     let espera = ESPERA.get().get_or_insert_with(Default::default);
     if st.foto.is_none() && espera.get(&g.aumid) == Some(&n_logos) {
         return None;
@@ -1613,10 +1763,24 @@ unsafe fn draw_icon(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, g: &Grou
     br.SetColor(&col(1.0, 1.0, 1.0, 1.0));
     simbolo::draw(&dc.cast().unwrap(), "bell.badge.fill", rf(r.left + s * 0.28, r.top + s * 0.26, r.right - s * 0.28, r.bottom - s * 0.28), &br.cast().unwrap());
 }
+fn round_stroke_style() -> Option<ID2D1StrokeStyle> {
+    thread_local! {
+        static SS: std::cell::RefCell<Option<(usize, ID2D1StrokeStyle)>> = const { std::cell::RefCell::new(None) };
+    }
+    let fac = ui::d2d();
+    let key = fac.as_raw() as usize;
+    SS.with(|s| {
+        let mut s = s.borrow_mut();
+        if s.as_ref().map(|(k, _)| *k != key).unwrap_or(true) {
+            let props = D2D1_STROKE_STYLE_PROPERTIES { startCap: D2D1_CAP_STYLE_ROUND, endCap: D2D1_CAP_STYLE_ROUND, ..Default::default() };
+            *s = unsafe { fac.CreateStrokeStyle(&props, None).ok().map(|st| (key, st)) };
+        }
+        s.as_ref().map(|(_, st)| st.clone())
+    })
+}
 unsafe fn draw_x(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, c: Ponto, arm: f32, stroke: f32, cl: Cor) {
     br.SetColor(&cl);
-    let props = D2D1_STROKE_STYLE_PROPERTIES { startCap: D2D1_CAP_STYLE_ROUND, endCap: D2D1_CAP_STYLE_ROUND, ..Default::default() };
-    let ss = ui::d2d().CreateStrokeStyle(&props, None).ok();
+    let ss = round_stroke_style();
     draw_strokes(dc, br, &[(pt(c.x - arm, c.y - arm), pt(c.x + arm, c.y + arm)), (pt(c.x - arm, c.y + arm), pt(c.x + arm, c.y - arm))], stroke, ss.as_ref());
 }
 /// vidro real no claro: um véu branco suave só no miolo do cartão (atrás do texto), sumindo antes da borda; a
@@ -1663,13 +1827,31 @@ unsafe fn leo_card(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, r: RectF,
     dc.DrawLine(pt(r.left + rad, r.top + 1.5), pt(r.right - rad, r.top + 1.5), br, 1.0, None);
 }
 unsafe fn draw_card(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, p: &Pal, g: &Group, nt: &Note, r: RectF, key: &str) {
+    let aperto = if !liquid::leopard() && comum::liquido::em_tudo() && n().foto.is_none() {
+        let rt_: ID2D1RenderTarget = dc.cast().unwrap();
+        comum::kit::aperto_em_vidro(&rt_, r)
+    } else {
+        None
+    };
+    draw_card_with_aperto(dc, br, p, g, nt, r, key, aperto);
+}
+unsafe fn draw_card_with_aperto(
+    dc: &ID2D1DeviceContext,
+    br: &ID2D1SolidColorBrush,
+    p: &Pal,
+    g: &Group,
+    nt: &Note,
+    r: RectF,
+    key: &str,
+    aperto: Option<(RectF, f32)>,
+) {
     let (tt, ttime, tpill) = (tf(TF_TITLE), tf(TF_TIME), tf(TF_PILL));
     if liquid::leopard() {
         leo_card(dc, br, r, 8.0, 1.0);
         let cy0 = (r.top + r.bottom) / 2.0;
         draw_icon(dc, br, g, rf(r.left + ICON_X, cy0 - ICON / 2.0, r.left + ICON_X + ICON, cy0 + ICON / 2.0));
         let (tx0, top0) = (r.left + TEXT_X, r.top + PAD_V);
-        text(dc, br, &nt.title, &tt, rf(tx0, top0, r.right - PAD_R, top0 + TITLE_H), col(0.0, 0.0, 0.0, 0.92), LEAD, false);
+        text_tam(dc, br, &nt.title, &tt, tx0, top0, (r.right - PAD_R) - tx0, TITLE_H, col(0.0, 0.0, 0.0, 0.92), LEAD, false);
         if let (Some(l), _) = body(nt) {
             br.SetColor(&col(0.0, 0.0, 0.0, 0.78));
             dc.DrawTextLayout(pt(tx0, top0 + TITLE_H), &l, br, D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
@@ -1678,8 +1860,7 @@ unsafe fn draw_card(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, p: &Pal,
     }
     border(dc, br, p, r, card_r());
     // "Animações líquidas": o cartão apertado acende e incha um pouco (PressEffect do rust-glass sobre o vidro)
-    let rt_: ID2D1RenderTarget = dc.cast().unwrap();
-    if let Some((gl, luz)) = comum::kit::aperto_em_vidro(&rt_, r) {
+    if let Some((gl, luz)) = aperto {
         if luz > 0.003 {
             br.SetColor(&col(1.0, 1.0, 1.0, luz));
             dc.FillRoundedRectangle(&comum::rr(gl, card_r(), card_r()), br);
@@ -1699,18 +1880,18 @@ unsafe fn draw_card(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, p: &Pal,
         let b = rf(right - w_ + 4.0, row_top - 1.0, right + 4.0, row_top + 19.0);
         br.SetColor(&if n().hover_part == "opt" { col(p.chip.r, p.chip.g, p.chip.b, p.chip.a * 2.0) } else { p.chip });
         dc.FillRoundedRectangle(&comum::rr(b, 10.0, 10.0), br);
-        text(dc, br, &o, &tpill, rf(b.left + 10.0, b.top, b.right - 18.0, b.bottom), p.text, LEAD, false);
+        text_tam(dc, br, &o, &tpill, b.left + 10.0, b.top, (b.right - 18.0) - (b.left + 10.0), 20.0, p.text, LEAD, false);
         br.SetColor(&p.text);
         simbolo::draw(&dc.cast().unwrap(), "chevron.down", rf(b.right - 16.0, b.top + 7.0, b.right - 9.0, b.bottom - 7.0), &br.cast().unwrap());
         n().hits.push(Hit { r: b, act: Act::None, group: -2, note: 0, widget: -1, key: "opt".into() });
         time_left = b.left;
     } else {
-        let t = when(nt.time);
-        let w_ = text_w(&ttime, &t);
-        text(dc, br, &t, &ttime, rf(right - w_ - 2.0, row_top, right, row_top + TITLE_H), p.text2, DWRITE_TEXT_ALIGNMENT_TRAILING, false);
-        time_left = right - w_ - 2.0;
+        let (t, w_) = when_cached(nt.time, &ttime);
+        let tw = w_ + 2.0;
+        text_tam(dc, br, &t, &ttime, right - tw, row_top, tw, TITLE_H, p.text2, DWRITE_TEXT_ALIGNMENT_TRAILING, false);
+        time_left = right - tw;
     }
-    text(dc, br, &nt.title, &tt, rf(tx, row_top, time_left - 6.0, row_top + TITLE_H), p.text, LEAD, false);
+    text_tam(dc, br, &nt.title, &tt, tx, row_top, (time_left - 6.0) - tx, TITLE_H, p.text, LEAD, false);
     if let (Some(l), _) = body(nt) {
         br.SetColor(&p.text);
         dc.DrawTextLayout(pt(tx, row_top + TITLE_H), &l, br, D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
@@ -1807,6 +1988,19 @@ fn calendar_today_upcoming() -> (Vec<(String, String)>, Vec<(String, String)>) {
     *c = (now_ms.max(1), today_ev.clone(), upcoming.clone());
     (today_ev, upcoming)
 }
+fn widget_fmt(slot: usize, size: f32, wt: DWRITE_FONT_WEIGHT, family: &str) -> IDWriteTextFormat {
+    let key = (size * 100.0).round() as i32;
+    let st = n();
+    if let Some((k, f)) = &st.widget_tf[slot] {
+        if *k == key {
+            return f.clone();
+        }
+    }
+    let f = fmt(size, wt, Some(family), false);
+    st.widget_tf[slot] = Some((key, f.clone()));
+    f
+}
+const CLOCK_NUMS: [&str; 12] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"];
 fn paint_calendar(dc: &ID2D1DeviceContext, w_: f32, h: f32, dark: bool) {
     unsafe {
         let Ok(br) = dc.CreateSolidColorBrush(&col(0.0, 0.0, 0.0, 1.0), None) else { return };
@@ -1817,7 +2011,7 @@ fn paint_calendar(dc: &ID2D1DeviceContext, w_: f32, h: f32, dark: bool) {
         let wide = w_ > WIDGET_S + 56.0;
         let split = if wide { w_ * 0.48 } else { w_ };
         text(dc, &br, &tr(DAYS[t.wDayOfWeek as usize]), &tf(TF_PILL), rf(16.0, 14.0, split - 10.0, 30.0), col(1.0, 0.23, 0.19, 1.0), LEAD, false);
-        let big = fmt(if wide { 56.0 } else { 46.0 }, DWRITE_FONT_WEIGHT_LIGHT, Some("SF Pro Display"), false);
+        let big = widget_fmt(0, if wide { 56.0 } else { 46.0 }, DWRITE_FONT_WEIGHT_LIGHT, "SF Pro Display");
         text(dc, &br, &t.wDay.to_string(), &big, rf(14.0, 28.0, split - 10.0, if wide { 96.0 } else { 82.0 }), ink, LEAD, false);
         let (today_ev, upcoming) = if wide { calendar_today_upcoming() } else { (Vec::new(), Vec::new()) };
         if !wide {
@@ -1857,8 +2051,7 @@ fn paint_calendar(dc: &ID2D1DeviceContext, w_: f32, h: f32, dark: bool) {
     }
 }
 unsafe fn hand(dc: &ID2D1DeviceContext, br: &ID2D1SolidColorBrush, c: Ponto, ang: f32, len: f32, width: f32, cl: Cor, tail: f32) {
-    let props = D2D1_STROKE_STYLE_PROPERTIES { startCap: D2D1_CAP_STYLE_ROUND, endCap: D2D1_CAP_STYLE_ROUND, ..Default::default() };
-    let ss = ui::d2d().CreateStrokeStyle(&props, None).ok();
+    let ss = round_stroke_style();
     br.SetColor(&cl);
     let (dx, dy) = (ang.sin(), -ang.cos());
     dc.DrawLine(pt(c.x - dx * tail, c.y - dy * tail), pt(c.x + dx * len, c.y + dy * len), br, width, ss.as_ref());
@@ -1871,11 +2064,11 @@ fn paint_clock(dc: &ID2D1DeviceContext, w_: f32, h: f32, dark: bool) {
         br.SetColor(&if dark { col(0.07, 0.07, 0.08, 1.0) } else { col(1.0, 1.0, 1.0, 1.0) });
         dc.FillEllipse(&ell(c, r_, r_), &br);
         let ink = if dark { col(1.0, 1.0, 1.0, 0.95) } else { col(0.0, 0.0, 0.0, 0.9) };
-        let num = fmt(r_ * 0.22, DWRITE_FONT_WEIGHT_MEDIUM, Some("SF Pro Rounded"), false);
-        for i in 1..=12 {
-            let a = i as f32 * std::f32::consts::PI / 6.0;
+        let num = widget_fmt(1, r_ * 0.22, DWRITE_FONT_WEIGHT_MEDIUM, "SF Pro Rounded");
+        for (idx, lbl) in CLOCK_NUMS.iter().enumerate() {
+            let a = (idx + 1) as f32 * std::f32::consts::PI / 6.0;
             let (x, y) = (c.x + a.sin() * r_ * 0.78, c.y - a.cos() * r_ * 0.78);
-            text(dc, &br, &i.to_string(), &num, rf(x - 12.0, y - 10.0, x + 12.0, y + 10.0), ink, CENTER, false);
+            text_tam(dc, &br, lbl, &num, x - 12.0, y - 10.0, 24.0, 20.0, ink, CENTER, false);
         }
         let (t, _) = widgets::hora_do_widget("relogio");
         let sec = t.wSecond as f32 + t.wMilliseconds as f32 / 1000.0;
@@ -1935,11 +2128,11 @@ fn paint_clock_leo(dc: &ID2D1DeviceContext, w_: f32, h: f32, _: bool) {
         let r2 = r_ * 0.88;
         leo_grad_fill(dc, rf(c.x - r2, c.y - r2, c.x + r2, c.y + r2), 0.0, &[(0.0, col(0.86, 0.86, 0.87, 1.0)), (1.0, col(1.0, 1.0, 1.0, 1.0))], true);
         let ink = col(0.08, 0.08, 0.08, 1.0);
-        let num = fmt(r2 * 0.24, DWRITE_FONT_WEIGHT_BOLD, Some("Lucida Sans Unicode"), false);
-        for i in 1..=12 {
-            let a = i as f32 * std::f32::consts::PI / 6.0;
+        let num = widget_fmt(2, r2 * 0.24, DWRITE_FONT_WEIGHT_BOLD, "Lucida Sans Unicode");
+        for (idx, lbl) in CLOCK_NUMS.iter().enumerate() {
+            let a = (idx + 1) as f32 * std::f32::consts::PI / 6.0;
             let (x, y) = (c.x + a.sin() * r2 * 0.76, c.y - a.cos() * r2 * 0.76);
-            text(dc, &br, &i.to_string(), &num, rf(x - 14.0, y - 10.0, x + 14.0, y + 10.0), ink, CENTER, false);
+            text_tam(dc, &br, lbl, &num, x - 14.0, y - 10.0, 28.0, 20.0, ink, CENTER, false);
         }
         let (t, _) = widgets::hora_do_widget("relogio");
         let mn = t.wMinute as f32 + t.wSecond as f32 / 60.0;
@@ -1963,6 +2156,7 @@ fn calendar_month() -> bool {
 }
 fn default_widgets() {
     let st = n();
+    st.layout_rev = None;
     st.widgets.clear();
     st.widget_kind.clear();
     let cal_on = central_on(0);
@@ -2031,6 +2225,170 @@ fn view_h() -> f32 {
     }
     wr.bottom as f32 / sc()
 }
+const ATLAS_SLOTS: usize = 20;
+const CARD_CACHE_PAD: f32 = 1.0;
+const ATLAS_SLOT_W: f32 = CARD_W + 2.0 * CARD_CACHE_PAD;
+const ATLAS_SLOT_H: f32 = 96.0;
+
+#[derive(Clone, Copy)]
+struct CardSlot {
+    key: (u32, i32, i32),
+    used_at: u64,
+    w: f32,
+    h: f32,
+}
+
+fn card_cache_sig(k: f32) -> (i32, bool, u8, u32, bool, i64, usize, u64, usize, u32) {
+    let st = n();
+    let dark = ui::dark();
+    let theme_bits = (liquid::on() as u8) | ((liquid::golden() as u8) << 1) | ((liquid::leopard() as u8) << 2);
+    let real_veil = st.real && !st.banner_host && !dark && liquid::on();
+    (
+        (k * 96.0).round() as i32,
+        dark,
+        theme_bits,
+        comum::vidro::contorno().to_bits(),
+        real_veil,
+        now_ft() / 600_000_000,
+        comum::idioma::current(),
+        shell::geracao(),
+        LOGOS_REV.load(Ordering::Relaxed),
+        ui::gpu_geracao(),
+    )
+}
+
+fn card_size_key(r: RectF) -> (i32, i32) {
+    (((r.right - r.left) * 16.0).round() as i32, ((r.bottom - r.top) * 16.0).round() as i32)
+}
+
+fn atlas_find(slots: &mut [Option<CardSlot>], key: (u32, i32, i32), frame: u64) -> Option<(usize, f32, f32)> {
+    for (idx, slot) in slots.iter_mut().enumerate() {
+        if let Some(s) = slot {
+            if s.key == key {
+                s.used_at = frame;
+                return Some((idx, s.w, s.h));
+            }
+        }
+    }
+    None
+}
+
+fn atlas_alloc(slots: &[Option<CardSlot>], protected_frame: u64) -> Option<usize> {
+    if let Some(idx) = slots.iter().position(|s| s.is_none()) {
+        return Some(idx);
+    }
+    slots
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, s)| s.filter(|x| x.used_at < protected_frame).map(|x| (idx, x.used_at)))
+        .min_by_key(|&(_, t)| t)
+        .map(|(idx, _)| idx)
+}
+
+fn prepare_card_bitmaps(k: f32, vh: f32) {
+    let st = n();
+    if st.foto.is_some() || liquid::leopard() {
+        return;
+    }
+    let sig = card_cache_sig(k);
+    if st.card_atlas_sig != sig {
+        st.card_atlas_sig = sig;
+        st.card_slots.fill(None);
+    }
+    let geom = (sig.0, sig.9);
+    if st.card_atlas_geom != geom {
+        st.card_atlas = None;
+        st.card_slots.fill(None);
+        st.card_atlas_geom = geom;
+    }
+    st.card_frame = st.card_frame.wrapping_add(1).max(1);
+    let frame = st.card_frame;
+    let (ox, oy) = (PAD_L + st.slide * COL_W, -st.scroll);
+    let groups = st.groups.clone();
+    let max_h_dip = ATLAS_SLOT_H - 2.0 * CARD_CACHE_PAD - 2.0;
+    let mut missing: Vec<(u32, i32, i32, usize, usize, f32, f32)> = Vec::new();
+    for key in &st.order {
+        let Some(a) = st.anim.get(key) else { continue };
+        let e = &a.el;
+        if e.kind != Kind::Card || e.group < 0 || e.note < 0 || st.hover == e.key || a.a.x <= 0.003 {
+            continue;
+        }
+        let r = off(cur(a), ox, oy);
+        if r.bottom < -20.0 || r.top > vh + 20.0 {
+            continue;
+        }
+        let w_dip = e.r.right - e.r.left;
+        let h_dip = e.r.bottom - e.r.top;
+        if w_dip > CARD_W + 0.5 || h_dip > max_h_dip {
+            continue;
+        }
+        let Some(g) = groups.get(e.group as usize) else { continue };
+        let Some(nt) = g.notes.get(e.note as usize) else { continue };
+        let (wq, hq) = card_size_key(e.r);
+        let ckey = (nt.id, wq, hq);
+        if atlas_find(&mut st.card_slots, ckey, frame).is_none()
+            && !missing.iter().any(|m| (m.0, m.1, m.2) == ckey)
+        {
+            missing.push((nt.id, wq, hq, e.group as usize, e.note as usize, w_dip, h_dip));
+        }
+    }
+    if missing.is_empty() {
+        return;
+    }
+    let Some(dc) = ui::gpu() else { return };
+    if st.card_atlas.is_none() {
+        let bp = D2D1_BITMAP_PROPERTIES1 {
+            pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+            dpiX: 96.0 * k,
+            dpiY: 96.0 * k,
+            bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET,
+            colorContext: std::mem::ManuallyDrop::new(None),
+        };
+        let aw = (ATLAS_SLOT_W * k).ceil().max(1.0) as u32;
+        let ah = (ATLAS_SLOT_H * ATLAS_SLOTS as f32 * k).ceil().max(1.0) as u32;
+        let Ok(bmp) = (unsafe { dc.CreateBitmap(D2D_SIZE_U { width: aw, height: ah }, None, 0, &bp) }) else { return };
+        st.card_atlas = Some(bmp);
+    }
+    let Some(atlas) = st.card_atlas.clone() else { return };
+    let p = colors();
+    let Ok(br) = (unsafe { dc.CreateSolidColorBrush(&p.text, None) }) else { return };
+    let mut assigned = Vec::with_capacity(missing.len());
+    for item in missing {
+        let Some(slot_idx) = atlas_alloc(&st.card_slots, frame) else { break };
+        st.card_slots[slot_idx] = Some(CardSlot { key: (item.0, item.1, item.2), used_at: frame, w: item.5, h: item.6 });
+        assigned.push((slot_idx, item));
+    }
+    if assigned.is_empty() {
+        return;
+    }
+    let saved_hover = std::mem::take(&mut st.hover);
+    unsafe {
+        dc.SetTarget(&atlas);
+        dc.SetDpi(96.0 * k, 96.0 * k);
+        dc.BeginDraw();
+        dc.SetTransform(&mat::ident());
+        for &(slot_idx, (_, _, _, gi, ni, w_dip, h_dip)) in &assigned {
+            let Some(g) = groups.get(gi) else { continue };
+            let Some(nt) = g.notes.get(ni) else { continue };
+            let y0 = slot_idx as f32 * ATLAS_SLOT_H;
+            dc.PushAxisAlignedClip(&rf(0.0, y0, ATLAS_SLOT_W, y0 + ATLAS_SLOT_H), D2D1_ANTIALIAS_MODE_ALIASED);
+            dc.Clear(Some(&col(0.0, 0.0, 0.0, 0.0)));
+            let local_r = rf(CARD_CACHE_PAD, y0 + CARD_CACHE_PAD, CARD_CACHE_PAD + w_dip, y0 + CARD_CACHE_PAD + h_dip);
+            realce(&dc, &br, local_r, card_r());
+            draw_card_with_aperto(&dc, &br, &p, g, nt, local_r, "", None);
+            dc.PopAxisAlignedClip();
+        }
+        let ok = dc.EndDraw(None, None).is_ok();
+        dc.SetTarget(None);
+        if !ok {
+            for (slot_idx, _) in assigned {
+                n().card_slots[slot_idx] = None;
+            }
+        }
+    }
+    n().hover = saved_hover;
+}
+
 fn paint() {
     let st = n();
     if !st.open && !st.closing {
@@ -2039,13 +2397,20 @@ fn paint() {
     let k = sc();
     let vh = view_h();
     let (wpx, hpx) = ((COL_W * k).round() as i32, (vh * k).round() as i32);
-    let els = layout();
+    // Rolagem e molas alteram a posição desenhada, não o destino das
+    // peças. Continue medindo a janela e limitando a rolagem a cada quadro.
+    let rev = (shell::geracao(), comum::idioma::current());
+    if st.snap || st.layout_rev != Some(rev) {
+        let els = layout();
+        sync(&els);
+        st.layout_rev = Some(rev);
+    }
     st.scroll_target = st.scroll_target.clamp(0.0, (st.content_h - vh).max(0.0));
     st.scroll = st.scroll.clamp(0.0, (st.content_h - vh).max(0.0));
-    sync(&els);
     if let Some((x, y, _)) = st.foto {
         st.s.foto_pos = (x, y);
     }
+    prepare_card_bitmaps(k, vh);
     let Some(dc) = ui::gpu_begin(&mut st.s, wpx, hpx, k) else { return };
     st.banner_host = false;
     st.host_panel.used = 0;
@@ -2067,14 +2432,33 @@ unsafe fn paint_on(dc: &ID2D1DeviceContext, _k: f32, vh: f32) {
     let (ox, oy) = (PAD_L + st.slide * COL_W, -st.scroll);
     let leo = liquid::leopard();
     let groups = st.groups.clone();
-    let order = st.order.clone();
+    let order = std::mem::take(&mut st.order);
+    let check_aperto = if comum::liquido::em_tudo() && st.foto.is_none() {
+        if comum::kit::tem_toque_ativo() {
+            true
+        } else {
+            let mut cur_pt = POINT::default();
+            let mut wr = RECT::default();
+            let over = GetCursorPos(&mut cur_pt).is_ok()
+                && GetWindowRect(st.wnd, &mut wr).is_ok()
+                && cur_pt.x >= wr.left
+                && cur_pt.x < wr.right
+                && cur_pt.y >= wr.top
+                && cur_pt.y < wr.bottom;
+            over || (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000 != 0)
+        }
+    } else {
+        false
+    };
+    let rt_aperto: Option<ID2D1RenderTarget> = if check_aperto { dc.cast().ok() } else { None };
+    let no_glass = !card_glass() && st.foto.is_none();
     for key in &order {
         let Some(a) = st.anim.get_mut(key) else { continue };
-        let e = a.el.clone();
         let r = off(cur(a), ox, oy);
         if r.bottom < -20.0 || r.top > vh + 20.0 {
             continue;
         }
+        let e = Rc::clone(&a.el);
         let mut alpha = a.a.x;
         if a.emerge && a.live {
             // saindo de baixo do de cima: só aparece conforme desce (o texto não se mistura)
@@ -2088,18 +2472,50 @@ unsafe fn paint_on(dc: &ID2D1DeviceContext, _k: f32, vh: f32) {
         if alpha <= 0.003 {
             continue;
         }
-        let fade = alpha < 0.999;
+        let g = if e.group >= 0 { groups.get(e.group as usize) } else { None };
+        let card_aperto = if e.kind == Kind::Card && !leo {
+            rt_aperto.as_ref().and_then(|rt_| comum::kit::aperto_em_vidro(rt_, r))
+        } else {
+            None
+        };
+        let cached_card = if e.kind == Kind::Card
+            && !leo
+            && st.foto.is_none()
+            && st.hover != e.key
+            && card_aperto.is_none_or(|(_, luz)| luz <= 0.003)
+        {
+            st.card_atlas.as_ref().and_then(|atlas| {
+                g.and_then(|g| g.notes.get(e.note as usize)).and_then(|nt| {
+                    let (wq, hq) = card_size_key(e.r);
+                    let ckey = (nt.id, wq, hq);
+                    st.card_slots
+                        .iter()
+                        .enumerate()
+                        .find_map(|(idx, s)| s.filter(|x| x.key == ckey).map(|x| (atlas.clone(), idx, x.w, x.h)))
+                })
+            })
+        } else {
+            None
+        };
+        // Cartões em cache desenham direto com DrawBitmap(opacity=alpha), sem PushLayer.
+        let fade = alpha < 0.999 && cached_card.is_none();
         let clip = e.kind == Kind::Under;
         let cut = e.cut_top + oy;
         if fade {
-            let lp = D2D1_LAYER_PARAMETERS1 { contentBounds: rf(-1e7, -1e7, 1e7, 1e7), geometricMask: std::mem::ManuallyDrop::new(None), maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, maskTransform: mat::ident(), opacity: alpha, opacityBrush: std::mem::ManuallyDrop::new(None), layerOptions: D2D1_LAYER_OPTIONS1_NONE };
+            let lp = D2D1_LAYER_PARAMETERS1 {
+                contentBounds: rf(r.left - 4.0, r.top - 4.0, r.right + 4.0, r.bottom + 4.0),
+                geometricMask: std::mem::ManuallyDrop::new(None),
+                maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                maskTransform: mat::ident(),
+                opacity: alpha,
+                opacityBrush: std::mem::ManuallyDrop::new(None),
+                layerOptions: D2D1_LAYER_OPTIONS1_NONE,
+            };
             dc.PushLayer(&lp, None);
         }
         if clip {
             dc.PushAxisAlignedClip(&rf(-1000.0, cut, 10000.0, 10000.0), D2D1_ANTIALIAS_MODE_ALIASED);
         }
-        let g = if e.group >= 0 { groups.get(e.group as usize) } else { None };
-        let no_glass = !card_glass() && st.foto.is_none();
         let fill_solid = |r: RectF, rad: f32, c1: Cor, c2: Cor| {
             br.SetColor(&if dark { c1 } else { c2 });
             dc.FillRoundedRectangle(&comum::rr(r, rad, rad), &br);
@@ -2109,14 +2525,27 @@ unsafe fn paint_on(dc: &ID2D1DeviceContext, _k: f32, vh: f32) {
             Kind::Card => {
                 let Some(g) = g else { continue_layer(dc, clip, fade); continue };
                 let Some(nt) = g.notes.get(e.note as usize) else { continue_layer(dc, clip, fade); continue };
-                if !leo {
-                    glass_rect(dc, r, card_r(), p.tint, alpha, -1e9);
+                if let Some((atlas, slot_idx, w_dip, h_dip)) = cached_card {
+                    let gr = card_aperto.map(|x| x.0).unwrap_or(r);
+                    glass_rect_shaped(dc, gr, card_r(), p.tint, alpha, -1e9);
                     if no_glass {
-                        fill_solid(r, card_r(), col(0.17, 0.17, 0.18, 0.96), col(0.95, 0.95, 0.96, 0.96));
+                        fill_solid(r, card_r(), col(0.17, 0.17, 0.18, 0.96 * alpha), col(0.95, 0.95, 0.96, 0.96 * alpha));
                     }
-                    realce(dc, &br, r, card_r());
+                    let y0 = slot_idx as f32 * ATLAS_SLOT_H;
+                    let src = rf(0.0, y0, w_dip + 2.0 * CARD_CACHE_PAD, y0 + h_dip + 2.0 * CARD_CACHE_PAD);
+                    let dst = rf(r.left - CARD_CACHE_PAD, r.top - CARD_CACHE_PAD, r.left + w_dip + CARD_CACHE_PAD, r.top + h_dip + CARD_CACHE_PAD);
+                    dc.DrawBitmap(&atlas, Some(&dst), alpha, D2D1_INTERPOLATION_MODE_LINEAR, Some(&src), None);
+                } else {
+                    if !leo {
+                        let gr = card_aperto.map(|x| x.0).unwrap_or(r);
+                        glass_rect_shaped(dc, gr, card_r(), p.tint, alpha, -1e9);
+                        if no_glass {
+                            fill_solid(r, card_r(), col(0.17, 0.17, 0.18, 0.96), col(0.95, 0.95, 0.96, 0.96));
+                        }
+                        realce(dc, &br, r, card_r());
+                    }
+                    draw_card_with_aperto(dc, &br, &p, g, nt, r, &e.key, card_aperto);
                 }
-                draw_card(dc, &br, &p, g, nt, r, &e.key);
                 hit(r, e.act, e.group, e.note, -1, e.key.clone());
             }
             Kind::Under => {
@@ -2126,7 +2555,8 @@ unsafe fn paint_on(dc: &ID2D1DeviceContext, _k: f32, vh: f32) {
                 } else {
                     let mut t = p.tint;
                     t.a *= if e.layer == 1 { 0.85 } else { 0.7 };
-                    glass_rect(dc, r, card_r(), t, alpha * if e.layer == 1 { 0.9 } else { 0.75 }, cut);
+                    let gr = rt_aperto.as_ref().and_then(|rt_| comum::kit::aperto_em_vidro(rt_, r)).map(|x| x.0).unwrap_or(r);
+                    glass_rect_shaped(dc, gr, card_r(), t, alpha * if e.layer == 1 { 0.9 } else { 0.75 }, cut);
                     if no_glass {
                         fill_solid(r, card_r(), col(0.2, 0.2, 0.21, 0.9), col(0.9, 0.9, 0.91, 0.9));
                     }
@@ -2137,16 +2567,17 @@ unsafe fn paint_on(dc: &ID2D1DeviceContext, _k: f32, vh: f32) {
             Kind::Header => {
                 thread_local!(static BIG: IDWriteTextFormat = fmt(17.0, DWRITE_FONT_WEIGHT_BOLD, Some("SF Pro Display"), false));
                 let tfh = if e.layer == 7 { BIG.with(|b| b.clone()) } else { tf(TF_HEADER) };
-                text(dc, &br, &e.text, &tfh, rf(r.left + 2.0, r.top, r.right - 150.0, r.bottom), cor_solta(), LEAD, !st.fundo_claro);
+                text_tam(dc, &br, &e.text, &tfh, r.left + 2.0, r.top, (e.r.right - e.r.left) - 152.0, e.r.bottom - e.r.top, cor_solta(), LEAD, !st.fundo_claro);
             }
             Kind::Pill => {
-                let rad = (r.bottom - r.top) / 2.0;
+                let rad = (e.r.bottom - e.r.top) / 2.0;
                 let hv = st.hover == e.key;
                 if leo {
                     leo_card(dc, &br, r, rad, (if hv { 0.85f32 } else { 0.70 } + 0.2).min(1.0));
-                    text(dc, &br, &e.text, &tf(TF_PILL), r, col(0.0, 0.0, 0.0, 0.85), CENTER, false);
+                    text_tam(dc, &br, &e.text, &tf(TF_PILL), r.left, r.top, e.r.right - e.r.left, e.r.bottom - e.r.top, col(0.0, 0.0, 0.0, 0.85), CENTER, false);
                 } else {
-                    glass_rect(dc, r, rad, p.tint_pill, alpha, -1e9);
+                    let gr = rt_aperto.as_ref().and_then(|rt_| comum::kit::aperto_em_vidro(rt_, r)).map(|x| x.0).unwrap_or(r);
+                    glass_rect_shaped(dc, gr, rad, p.tint_pill, alpha, -1e9);
                     if hv {
                         br.SetColor(&p.chip);
                         dc.FillRoundedRectangle(&comum::rr(r, rad, rad), &br);
@@ -2155,16 +2586,17 @@ unsafe fn paint_on(dc: &ID2D1DeviceContext, _k: f32, vh: f32) {
                         fill_solid(r, rad, col(0.2, 0.2, 0.21, 0.9), col(0.92, 0.92, 0.93, 0.9));
                     }
                     border(dc, &br, &p, r, rad);
-                    text(dc, &br, &e.text, &tf(TF_PILL), r, p.text, CENTER, false);
+                    text_tam(dc, &br, &e.text, &tf(TF_PILL), r.left, r.top, e.r.right - e.r.left, e.r.bottom - e.r.top, p.text, CENTER, false);
                 }
                 hit(r, e.act, e.group, -1, -1, e.key.clone());
             }
             Kind::Circle => {
-                let rad = (r.right - r.left) / 2.0;
+                let rad = (e.r.right - e.r.left) / 2.0;
                 if leo {
                     leo_card(dc, &br, r, rad, 0.9);
                 } else {
-                    glass_rect(dc, r, rad, p.tint_pill, alpha, -1e9);
+                    let gr = rt_aperto.as_ref().and_then(|rt_| comum::kit::aperto_em_vidro(rt_, r)).map(|x| x.0).unwrap_or(r);
+                    glass_rect_shaped(dc, gr, rad, p.tint_pill, alpha, -1e9);
                     if no_glass {
                         br.SetColor(&if dark { col(0.2, 0.2, 0.21, 0.9) } else { col(0.92, 0.92, 0.93, 0.9) });
                         dc.FillEllipse(&ell(pt((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0), rad, rad), &br);
@@ -2179,7 +2611,8 @@ unsafe fn paint_on(dc: &ID2D1DeviceContext, _k: f32, vh: f32) {
                     continue;
                 }
                 if !leo {
-                    glass_rect(dc, r, widget_r(), p.tint, alpha, -1e9);
+                    let gr = rt_aperto.as_ref().and_then(|rt_| comum::kit::aperto_em_vidro(rt_, r)).map(|x| x.0).unwrap_or(r);
+                    glass_rect_shaped(dc, gr, widget_r(), p.tint, alpha, -1e9);
                     if no_glass {
                         fill_solid(r, widget_r(), col(0.17, 0.17, 0.18, 0.96), col(0.95, 0.95, 0.96, 0.96));
                     }
@@ -2194,12 +2627,13 @@ unsafe fn paint_on(dc: &ID2D1DeviceContext, _k: f32, vh: f32) {
                 dc.PopAxisAlignedClip();
                 hit(r, e.act, -1, -1, e.widget, e.key.clone());
             }
-            Kind::Label => text(dc, &br, &e.text, &tf(TF_EMPTY), r, cor_solta(), CENTER, !st.fundo_claro),
+            Kind::Label => text_tam(dc, &br, &e.text, &tf(TF_EMPTY), r.left, r.top, e.r.right - e.r.left, e.r.bottom - e.r.top, cor_solta(), CENTER, !st.fundo_claro),
             Kind::Empty => {
                 if leo {
                     leo_card(dc, &br, r, 8.0, 0.95);
                 } else {
-                    glass_rect(dc, r, card_r(), p.tint, alpha, -1e9);
+                    let gr = rt_aperto.as_ref().and_then(|rt_| comum::kit::aperto_em_vidro(rt_, r)).map(|x| x.0).unwrap_or(r);
+                    glass_rect_shaped(dc, gr, card_r(), p.tint, alpha, -1e9);
                     if no_glass {
                         fill_solid(r, card_r(), col(0.17, 0.17, 0.18, 0.96), col(0.95, 0.95, 0.96, 0.96));
                     }
@@ -2208,12 +2642,13 @@ unsafe fn paint_on(dc: &ID2D1DeviceContext, _k: f32, vh: f32) {
                 br.SetColor(&p.text2);
                 let cx = (r.left + r.right) / 2.0;
                 simbolo::draw(&dc.cast().unwrap(), "bell.badge.fill", rf(cx - 11.0, r.top + 14.0, cx + 11.0, r.top + 36.0), &br.cast().unwrap());
-                text(dc, &br, tr_ref("Sem Notificações"), &tf(TF_TITLE), rf(r.left, r.top + 40.0, r.right, r.top + 58.0), p.text, CENTER, false);
-                text(dc, &br, tr_ref("Permita que o Shell leia as notificações do Windows."), &tf(TF_TIME), rf(r.left, r.top + 58.0, r.right, r.top + 74.0), p.text2, CENTER, false);
+                text_tam(dc, &br, tr_ref("Sem Notificações"), &tf(TF_TITLE), r.left, r.top + 40.0, e.r.right - e.r.left, 18.0, p.text, CENTER, false);
+                text_tam(dc, &br, tr_ref("Permita que o Shell leia as notificações do Windows."), &tf(TF_TIME), r.left, r.top + 58.0, e.r.right - e.r.left, 16.0, p.text2, CENTER, false);
             }
         }
         continue_layer(dc, clip, fade);
     }
+    st.order = order;
     // ✕ do cartão sob o mouse, no canto de cima à esquerda (por cima de tudo)
     if st.hover.starts_with("n:") {
         if let Some(a) = st.anim.get(&st.hover) {
@@ -2288,13 +2723,17 @@ fn place() {
 }
 fn animate() {
     let st = n();
+    let now = anim::now();
     if !st.running {
-        st.last_frame = anim::now();
+        st.last_frame = now;
         st.running = true;
     }
     ui::frame_clock(st.wnd, WM_NC_FRAME, true);
-    unsafe {
-        SetTimer(st.wnd, T_ANIM, 33, None);
+    if now - st.anim_watchdog_at >= 80.0 || st.anim_watchdog_at == 0.0 {
+        st.anim_watchdog_at = now;
+        unsafe {
+            SetTimer(st.wnd, T_ANIM, 150, None);
+        }
     }
 }
 fn hide() {
@@ -2303,6 +2742,9 @@ fn hide() {
     st.closing = false;
     st.hover.clear();
     st.hover_part.clear();
+    st.anim_watchdog_at = 0.0;
+    st.card_atlas = None;
+    st.card_slots.fill(None);
     unsafe {
         let _ = KillTimer(st.wnd, T_TICK);
         let _ = KillTimer(st.wnd, T_ANIM);
@@ -2312,8 +2754,11 @@ fn hide() {
     ui::frame_clock(st.wnd, WM_NC_FRAME, false);
     st.running = false;
     veil_hide();
-    for g in &st.host_panel.pool {
-        let _ = g.outer.SetIsVisible(false);
+    for g in &mut st.host_panel.pool {
+        if g.visible {
+            let _ = g.outer.SetIsVisible(false);
+            g.visible = false;
+        }
     }
 }
 fn close(why: &str) {
@@ -2338,6 +2783,7 @@ fn frame() {
     let now = anim::now();
     let dt = ((now - st.last_frame) / 1000.0).clamp(0.0, 0.034) as f32;
     st.last_frame = now;
+    let _ = comum::liquido::luz_passo();
     let t = ((now - st.slide_at) / 1000.0) as f32;
     let slide_busy;
     // Tahoe (seção 53): abre deslizando em ~0,30 s (out-expo) e fecha em ~0,20 s; Reduzir Movimento: na hora
@@ -2367,6 +2813,7 @@ fn frame() {
                 let _ = KillTimer(st.wnd, T_ANIM);
             }
             st.running = false;
+            st.anim_watchdog_at = 0.0;
         }
         return;
     }
@@ -2412,6 +2859,7 @@ fn frame() {
             let _ = KillTimer(st.wnd, T_ANIM);
         }
         st.running = false;
+        st.anim_watchdog_at = 0.0;
     }
 }
 // apps de desktop que mandam notificação com um AUMID só para os avisos (Thunderbird/Firefox:
@@ -2707,6 +3155,7 @@ fn hit_at(p: Ponto) -> Option<Hit> {
 }
 fn click(p: Ponto) {
     let st = n();
+    st.layout_rev = None;
     st.click_at = unsafe { GetTickCount() };
     let Some(hit) = hit_at(p) else {
         close("clique no vazio");
@@ -2832,7 +3281,14 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESUL
             return LRESULT(0);
         }
         WM_NC_FRAME => {
-            st.frame_msg_at = anim::now();
+            let now = anim::now();
+            st.frame_msg_at = now;
+            // Renove o cão de guarda sem deixá-lo vencer enquanto o frame_clock responde:
+            // um WM_TIMER vencido a cada 33 ms ativava o timer_vez e pulava um vsync a cada 250 ms.
+            if st.running && now - st.anim_watchdog_at >= 80.0 {
+                st.anim_watchdog_at = now;
+                SetTimer(h, T_ANIM, 150, None);
+            }
             frame();
             ui::frame_ack(h, WM_NC_FRAME);
             return LRESULT(0);
@@ -2862,6 +3318,8 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESUL
             if w.0 == T_ANIM {
                 // relógio de quadros parado (19/11/2026): o temporizador de reserva desenha
                 if anim::now() - st.frame_msg_at > 50.0 {
+                    st.anim_watchdog_at = 0.0;
+                    SetTimer(h, T_ANIM, 33, None);
                     frame();
                 }
                 return LRESULT(0);
@@ -2924,8 +3382,11 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESUL
             return LRESULT(0);
         }
         WM_MOUSEWHEEL => {
-            comum::liquido::rolar_em(h, -((w.0 >> 16) as u16 as i16) as f32 / 120.0 * 60.0); // a luz do vidro gira (rust-glass)
-            st.scroll_target -= ((w.0 >> 16) as u16 as i16) as f32 / 120.0 * 60.0;
+            // A Central já usa frame_clock no ritmo da tela; usar rolar_em ligava um timer
+            // paralelo de 10 ms com InvalidateRect fora de fase, dobrando pinturas idênticas.
+            let delta = -((w.0 >> 16) as u16 as i16) as f32 / 120.0 * 60.0;
+            comum::liquido::rolar(delta);
+            st.scroll_target += delta;
             animate();
             return LRESULT(0);
         }
@@ -2981,6 +3442,7 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESUL
             return LRESULT(0);
         }
         WM_DPICHANGED => {
+            st.layout_rev = None;
             if st.open {
                 place();
                 paint();
@@ -3123,8 +3585,11 @@ fn banner_hide() {
         let _ = ShowWindow(st.bback, SW_HIDE);
     }
     ui::frame_clock(st.bwnd, WM_NC_BFRAME, false);
-    for g in &st.host_banner.pool {
-        let _ = g.outer.SetIsVisible(false);
+    for g in &mut st.host_banner.pool {
+        if g.visible {
+            let _ = g.outer.SetIsVisible(false);
+            g.visible = false;
+        }
     }
 }
 fn banner_out(i: usize) {
@@ -3676,6 +4141,11 @@ unsafe extern "system" fn back_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
     DefWindowProcW(h, m, w, l)
 }
 fn formats() {
+    let st = n();
+    st.layout_rev = None;
+    st.widget_tf = [None, None, None];
+    st.when_cache.clear();
+    st.card_slots.fill(None);
     let body = fmt(13.0, DWRITE_FONT_WEIGHT_NORMAL, None, true);
     unsafe {
         let _ = body.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, LINE_H, 12.5);
@@ -3774,6 +4244,7 @@ pub fn toggle() {
     st.scroll_target = 0.0;
     st.anim.clear();
     st.order.clear();
+    st.layout_rev = None;
     st.snap = true;
     st.slide_at = anim::now();
     st.slide = 1.0;
@@ -3832,6 +4303,7 @@ fn mede_fundo() {
 }
 pub fn set_widgets(list: Vec<Widget>, on_edit: Option<Rc<dyn Fn()>>) {
     let st = n();
+    st.layout_rev = None;
     st.custom_widgets = true;
     st.widgets = list;
     st.edit_widgets = on_edit;
@@ -3911,4 +4383,24 @@ pub fn foto(tela_w: f32, tela_h: f32, banner: bool) {
     st.snap = true;
     st.slide = 0.0;
     paint();
+}
+
+#[cfg(test)]
+mod atlas_tests {
+    use super::*;
+
+    #[test]
+    fn card_atlas_evicts_oldest_and_protects_current_frame() {
+        let mut slots = [None; 3];
+        for i in 0..3 {
+            let idx = atlas_alloc(&slots, 1).unwrap();
+            slots[idx] = Some(CardSlot { key: (i as u32 + 1, 100, 50), used_at: 1, w: 344.0, h: 72.0 });
+        }
+        // All 3 slots belong to frame 1: must not evict any active frame-1 slot.
+        assert!(atlas_alloc(&slots, 1).is_none());
+        // On frame 2, touch keys 1 and 3; key 2 stays oldest (frame 1) and must be evicted first.
+        assert_eq!(atlas_find(&mut slots, (1, 100, 50), 2).map(|x| x.0), Some(0));
+        assert_eq!(atlas_find(&mut slots, (3, 100, 50), 2).map(|x| x.0), Some(2));
+        assert_eq!(atlas_alloc(&slots, 2), Some(1));
+    }
 }

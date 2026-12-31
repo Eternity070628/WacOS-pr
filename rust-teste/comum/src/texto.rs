@@ -249,7 +249,39 @@ pub fn desenhar(
     b: &ID2D1Brush,
     op: D2D1_DRAW_TEXT_OPTIONS,
 ) {
-    let p = Pedido { dw, tf, texto, largura: r.right - r.left, altura: r.bottom - r.top, topo: false };
+    desenhar_com(rt, dw, texto, tf, r, r.right - r.left, r.bottom - r.top, b, op);
+}
+
+/// Igual a `desenhar`, mas usa `(largura, altura)` exatos na chave do cache.
+/// Evita que o erro de ponto flutuante em `(y + h) - y` durante rolagem ou
+/// deslize expulse o layout do cache a cada quadro.
+pub fn desenhar_tam(
+    rt: &ID2D1RenderTarget,
+    dw: &IDWriteFactory,
+    texto: &str,
+    tf: &IDWriteTextFormat,
+    origem: crate::Ponto,
+    largura: f32,
+    altura: f32,
+    b: &ID2D1Brush,
+    op: D2D1_DRAW_TEXT_OPTIONS,
+) {
+    let r = crate::rf(origem.x, origem.y, origem.x + largura, origem.y + altura);
+    desenhar_com(rt, dw, texto, tf, r, largura, altura, b, op);
+}
+
+fn desenhar_com(
+    rt: &ID2D1RenderTarget,
+    dw: &IDWriteFactory,
+    texto: &str,
+    tf: &IDWriteTextFormat,
+    r: RectF,
+    largura: f32,
+    altura: f32,
+    b: &ID2D1Brush,
+    op: D2D1_DRAW_TEXT_OPTIONS,
+) {
+    let p = Pedido { dw, tf, texto, largura, altura, topo: false };
     unsafe {
         if let Some(layout) = reutilizar(&DESENHOS, &p, || p.layout()) {
             rt.DrawTextLayout(pt(r.left, r.top), &layout, b, op);
@@ -433,5 +465,55 @@ mod tests {
             assert_eq!(d.itens.len(), DESENHOS_MAX);
             assert_eq!(d.ordem.len(), DESENHOS_MAX);
         });
+    }
+
+    #[test]
+    fn desenhar_tam_reutiliza_layout_entre_posicoes_de_rolagem() {
+        use crate::col;
+        use windows::Win32::Graphics::Direct2D::Common::*;
+        use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+        use windows::Win32::Graphics::Imaging::*;
+        use windows::Win32::System::Com::*;
+
+        unsafe {
+            let ci = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            {
+                let (dw, tf) = fonte();
+                DESENHOS.with_borrow_mut(|d| {
+                    d.itens.clear();
+                    d.ordem.clear();
+                    d.vistos.fill([0; 2]);
+                });
+                let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).unwrap();
+                let d2d: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None).unwrap();
+                let bmp = wic.CreateBitmap(240, 80, &GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad).unwrap();
+                let props = D2D1_RENDER_TARGET_PROPERTIES {
+                    r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+                    pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+                    dpiX: 96.0,
+                    dpiY: 96.0,
+                    ..Default::default()
+                };
+                let rt = d2d.CreateWicBitmapRenderTarget(&bmp, &props).unwrap();
+                let br = rt.CreateSolidColorBrush(&col(0.1, 0.1, 0.1, 1.0), None).unwrap();
+                let op = D2D1_DRAW_TEXT_OPTIONS_CLIP;
+                rt.BeginDraw();
+                for step in 0..32 {
+                    let y = 100.3f32 + step as f32 * 13.7;
+                    desenhar_tam(&rt, &dw, "Título da Notificação", &tf, pt(10.0, y), 180.0, 17.0, &br, op);
+                }
+                rt.EndDraw(None, None).unwrap();
+                DESENHOS.with_borrow(|d| {
+                    assert_eq!(d.itens.len(), 1);
+                });
+                DESENHOS.with_borrow_mut(|d| {
+                    d.itens.clear();
+                    d.ordem.clear();
+                });
+            }
+            if ci.is_ok() {
+                CoUninitialize();
+            }
+        }
     }
 }

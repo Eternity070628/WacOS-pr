@@ -827,29 +827,49 @@ pub unsafe fn campo_em_vidro(rt: &ID2D1RenderTarget, r: RectF, rad: f32, escuro:
         rt.DrawRoundedRectangle(&crate::rr(m, (rad - 0.25).max(0.0), (rad - 0.25).max(0.0)), &b, 0.5, None);
     }
 }
+/// Indica se existe algum toque líquido em curso nesta thread.
+pub fn tem_toque_ativo() -> bool {
+    TOQUES.with(|t| !t.borrow().is_empty())
+}
+
+fn passo_toque_em_vidro(
+    mapa: &mut std::collections::HashMap<u64, ToqueLiq>,
+    r: RectF,
+    p: crate::liquido::V2,
+    botao: bool,
+) -> Option<(RectF, f32, bool)> {
+    let dentro = p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom;
+    let chave = chave_de(r, 10);
+    if !dentro && !botao && !mapa.contains_key(&chave) {
+        return None;
+    }
+    let e = mapa.entry(chave).or_default();
+    let held = botao && (dentro || e.segurado);
+    let pressed = held && !e.segurado;
+    e.segurado = held;
+    let dt = e.rel.dt();
+    let a = e.toque.update(&crate::liquido::Entrada { rect: r, held, hovered: dentro, pressed, pointer: Some(p), press_origin: p }, 1.0, dt);
+    if !a.movendo {
+        e.rel.parar();
+        if !dentro && !held {
+            mapa.remove(&chave);
+        }
+    }
+    Some((a.rect, 0.05 * a.hover + 0.08 * a.amount.max(0.0), a.movendo))
+}
+
 pub unsafe fn aperto_em_vidro(rt: &ID2D1RenderTarget, r: RectF) -> Option<(RectF, f32)> {
     if !liquido_on() {
         return None;
     }
     let (p, botao, janela) = ponteiro_no(rt);
-    let dentro = p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom;
-    let a = TOQUES.with(|t| {
-        let mut t = t.borrow_mut();
-        let e = t.entry(chave_de(r, 10)).or_default();
-        let held = botao && (dentro || e.segurado);
-        let pressed = held && !e.segurado;
-        e.segurado = held;
-        let dt = e.rel.dt();
-        let a = e.toque.update(&crate::liquido::Entrada { rect: r, held, hovered: dentro, pressed, pointer: Some(p), press_origin: p }, 1.0, dt);
-        if !a.movendo {
-            e.rel.parar();
-        }
-        a
-    });
-    if a.movendo {
+    let Some((rect, luz, movendo)) = TOQUES.with(|t| passo_toque_em_vidro(&mut t.borrow_mut(), r, p, botao)) else {
+        return Some((r, 0.0));
+    };
+    if movendo {
         let _ = windows::Win32::Graphics::Gdi::InvalidateRect(janela, None, false);
     }
-    Some((a.rect, 0.05 * a.hover + 0.08 * a.amount.max(0.0)))
+    Some((rect, luz))
 }
 /// Um botão, campo ou cartão de vidro do rust-glass: o material `m`, o toque (cresce, estica para o dedo, acende onde
 /// tocou: PressEffect) quando `aperta`, e o claro/escuro do tema. No alvo do Direct3D lê o que já está desenhado; no
@@ -923,4 +943,35 @@ pub unsafe fn vidro_liquido_fundo(rt: &ID2D1RenderTarget, r: RectF, rad: f32, es
     let ok = crate::liquido_gpu::desenhar_sem_d3d_parado(rt, &g);
     crate::liquido_gpu::base([0.0; 3]);
     ok
+}
+
+#[cfg(test)]
+mod toque_tests {
+    use super::*;
+
+    #[test]
+    fn passo_toque_em_vidro_nao_retem_cartoes_ociosos_e_limpa_ao_assentar() {
+        let mut mapa = std::collections::HashMap::new();
+        let fora = crate::liquido::V2 { x: -50.0, y: -50.0 };
+        for i in 0..2000 {
+            let y = i as f32 * 13.7;
+            let r = rf(22.0, y, 366.0, y + 72.0);
+            assert!(passo_toque_em_vidro(&mut mapa, r, fora, false).is_none());
+        }
+        assert!(mapa.is_empty());
+
+        let alvo = rf(22.0, 100.0, 366.0, 172.0);
+        let dentro = crate::liquido::V2 { x: 100.0, y: 120.0 };
+        let res = passo_toque_em_vidro(&mut mapa, alvo, dentro, false);
+        assert!(res.is_some());
+        assert_eq!(mapa.len(), 1);
+        for _ in 0..400 {
+            let _ = passo_toque_em_vidro(&mut mapa, alvo, fora, false);
+            if mapa.is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(mapa.is_empty());
+    }
 }

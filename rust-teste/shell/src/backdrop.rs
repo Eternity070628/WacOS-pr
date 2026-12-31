@@ -298,9 +298,11 @@ struct Estado {
     dq: Option<DispatcherQueueController>,
     comp: Option<Compositor>,
     entries: HashMap<isize, Entry>,
-    frost_fx: Vec<Option<CompositionEffectFactory>>,
+    frost_fx: [Option<Option<CompositionEffectFactory>>; 3],
     frost_ok: i32,
     frost_key: (bool, bool),
+    frost_brush: Option<(FrostStyle, CompositionBrush)>,
+    host_brush: Option<CompositionBrush>,
     leve_fosco: bool,
     content_gfx: Option<CompositionGraphicsDevice>,
     /// a geração do dispositivo da interface (ui::gpu_geracao) em que content_gfx foi feito
@@ -308,7 +310,19 @@ struct Estado {
 }
 static ST: Global<Option<Estado>> = Global::new(None);
 fn st() -> &'static mut Estado {
-    ST.get().get_or_insert_with(|| Estado { dq: None, comp: None, entries: HashMap::new(), frost_fx: Vec::new(), frost_ok: -1, frost_key: (false, false), leve_fosco: false, content_gfx: None, content_ger: 0 })
+    ST.get().get_or_insert_with(|| Estado {
+        dq: None,
+        comp: None,
+        entries: HashMap::new(),
+        frost_fx: [None, None, None],
+        frost_ok: -1,
+        frost_key: (false, false),
+        frost_brush: None,
+        host_brush: None,
+        leve_fosco: false,
+        content_gfx: None,
+        content_ger: 0,
+    })
 }
 fn ucol(r: f32, g: f32, b: f32, a: f32) -> Color {
     let c8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
@@ -341,68 +355,86 @@ fn fundo_sequoia(host: &CompositionBrush) -> CompositionBrush {
     host.clone()
 }
 fn make_frost() -> Result<CompositionBrush> {
+    let style = frost_style();
     let s = st();
+    if let Some((cached, brush)) = &s.frost_brush {
+        if *cached == style {
+            return Ok(brush.clone());
+        }
+    }
     let comp = s.comp.clone().ok_or(Error::from(E_FAIL))?;
-    let dark = crate::ui::dark();
-    let frosted = current().frosted;
+    let dark = style.dark;
+    let frosted = style.frosted;
     // Issue #335: com a Economia de energia (notebook na bateria) ou a transparência do Windows desligada o fundo
     // desfocado não vem e o fosco ficava preto: como o "Reduzir transparência" do Mac, vira um cinza sólido
-    if SEM_TRANSP.load(std::sync::atomic::Ordering::Relaxed) {
+    if style.solid {
         let c = solid_fallback_color(dark, frosted);
-        return Ok(comp.CreateColorBrushWithColor(c)?.cast()?);
+        let b: CompositionBrush = comp.CreateColorBrushWithColor(c)?.cast()?;
+        s.frost_brush = Some((style, b.clone()));
+        return Ok(b);
     }
     let key = (frosted, dark);
     if s.frost_key != key {
         s.frost_key = key;
-        s.frost_fx.clear();
+        s.frost_fx = [None, None, None];
         s.frost_ok = -1;
     }
     let sigma = if frosted { 18.0 } else { FROST };
     let sat = if frosted { if dark { 1.6 } else { 1.8 } } else { VIBRANCE };
-    if s.frost_fx.is_empty() && s.frost_ok == -1 {
-        let src = || -> Result<IGraphicsEffectSource> { CompositionEffectSourceParameter::Create(&HSTRING::from("fundo"))?.cast() };
-        let receitas: [Box<dyn Fn() -> Result<IGraphicsEffect>>; 3] = [
-            Box::new(move || sat_fx(blur_fx(src()?, sigma)?.cast()?, sat)),
-            Box::new(move || blur_fx(src()?, sigma)),
-            Box::new(move || sat_fx(src()?, sat)),
-        ];
-        for r in receitas.iter() {
-            let f = r().and_then(|fx| comp.CreateEffectFactory(&fx));
-            if let Err(e) = &f {
-                log!("liquid glass: receita recusada ({:08X} {})", e.code().0 as u32, e.message());
-            }
-            s.frost_fx.push(f.ok());
+    let host_backdrop_brush = |s: &mut Estado, comp: &Compositor| -> Result<CompositionBrush> {
+        if let Some(b) = &s.host_brush {
+            return Ok(b.clone());
         }
-    }
+        let b: CompositionBrush = comp.CreateHostBackdropBrush()?.cast()?;
+        s.host_brush = Some(b.clone());
+        Ok(b)
+    };
     if s.frost_ok != -2 {
-        // modo leve: só a vibrância (receita 2)
+        // modo leve: só a vibrância (receita 2); compila cada receita sob demanda em vez das 3 de uma vez
         let mut ini = s.frost_ok.max(0) as usize;
-        if s.leve_fosco {
+        if style.light_mode {
             ini = ini.max(2);
         }
-        for i in ini..s.frost_fx.len() {
-            let Some(f) = s.frost_fx[i].clone() else { continue };
+        for i in ini..3 {
+            if s.frost_fx[i].is_none() {
+                let src = || -> Result<IGraphicsEffectSource> { CompositionEffectSourceParameter::Create(&HSTRING::from("fundo"))?.cast() };
+                let fx = match i {
+                    0 => src().and_then(|src| blur_fx(src, sigma)).and_then(|b| sat_fx(b.cast()?, sat)),
+                    1 => src().and_then(|src| blur_fx(src, sigma)),
+                    _ => src().and_then(|src| sat_fx(src, sat)),
+                };
+                let f = fx.and_then(|fx| comp.CreateEffectFactory(&fx));
+                if let Err(e) = &f {
+                    log!("liquid glass: receita recusada ({:08X} {})", e.code().0 as u32, e.message());
+                }
+                s.frost_fx[i] = Some(f.ok());
+            }
+            let Some(f) = s.frost_fx[i].as_ref().and_then(|x| x.clone()) else { continue };
             let r = (|| -> Result<CompositionBrush> {
                 let b = f.CreateBrush()?;
-                b.SetSourceParameter(&HSTRING::from("fundo"), &comp.CreateHostBackdropBrush()?)?;
+                let hb = host_backdrop_brush(s, &comp)?;
+                b.SetSourceParameter(&HSTRING::from("fundo"), &hb)?;
                 b.cast()
             })();
             match r {
                 Ok(b) => {
-                    if s.frost_ok != i as i32 && !s.leve_fosco {
+                    if s.frost_ok != i as i32 && !style.light_mode {
                         log!("liquid glass: vidro com a receita {i} (0 = fosco + vibrância)");
                         s.frost_ok = i as i32;
                     }
+                    s.frost_brush = Some((style, b.clone()));
                     return Ok(b);
                 }
                 Err(e) => log!("liquid glass: receita {i} falhou ({:08X} {})", e.code().0 as u32, e.message()),
             }
         }
-        if !s.leve_fosco {
+        if !style.light_mode {
             s.frost_ok = -2;
         }
     }
-    comp.CreateHostBackdropBrush()?.cast()
+    let b = host_backdrop_brush(s, &comp)?;
+    s.frost_brush = Some((style, b.clone()));
+    Ok(b)
 }
 fn add_stop(comp: &Compositor, b: &CompositionLinearGradientBrush, off: f32, c: Color) -> Result<()> {
     b.ColorStops()?.Append(&comp.CreateColorGradientStopWithOffsetAndColor(off, c)?)
@@ -1323,6 +1355,36 @@ pub fn compositor() -> Option<Compositor> {
 pub fn frost() -> Option<CompositionBrush> {
     make_frost().ok()
 }
+// As entradas de make_frost que podem mudar com o painel aberto, inclusive
+// quando o Windows desliga a transparência sem alterar os ajustes do Shell.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct FrostStyle {
+    dark: bool,
+    frosted: bool,
+    light_mode: bool,
+    solid: bool,
+}
+
+pub(super) fn frost_style() -> FrostStyle {
+    FrostStyle {
+        dark: crate::ui::dark(),
+        frosted: current().frosted,
+        light_mode: st().leve_fosco,
+        solid: SEM_TRANSP.load(std::sync::atomic::Ordering::Relaxed),
+    }
+}
+
+pub(super) fn host_backdrop() -> Option<CompositionBrush> {
+    let s = st();
+    if let Some(b) = &s.host_brush {
+        return Some(b.clone());
+    }
+    let comp = s.comp.clone()?;
+    let b: CompositionBrush = comp.CreateHostBackdropBrush().ok()?.cast().ok()?;
+    s.host_brush = Some(b.clone());
+    Some(b)
+}
+
 /// desfoque gaussiano suave sobre o fundo (véu da Central de Controle e da Central de Notificações)
 pub fn soft_blur(sigma: f32) -> Option<CompositionBrush> {
     if current().reduce || SEM_TRANSP.load(std::sync::atomic::Ordering::Relaxed) {
