@@ -5113,7 +5113,9 @@ pub fn update() {
 }
 /// modo foto: a barra do monitor principal desenhada no topo da tela da foto (w × h DIP)
 pub fn foto(w_: f32) {
-    formats();
+    if s().foto.is_none() {
+        formats();
+    }
     s().foto = Some((w_, bar_pt()));
     refresh_status();
     update();

@@ -465,7 +465,6 @@ fn wake() {
     CV.notify_all();
 }
 // ================= estado da tela
-#[derive(Clone)]
 struct Group {
     aumid: String,
     app: String,
@@ -595,7 +594,7 @@ struct N {
     running: bool,
     frame_msg_at: f64,
     tf: Option<[IDWriteTextFormat; 6]>,
-    groups: Vec<Group>,
+    groups: Rc<[Group]>,
     expanded: BTreeSet<String>,
     show_all: bool,
     access_ui: i32,
@@ -665,7 +664,7 @@ fn n() -> &'static mut N {
         running: false,
         frame_msg_at: 0.0,
         tf: None,
-        groups: Vec::new(),
+        groups: Rc::default(),
         expanded: BTreeSet::new(),
         show_all: false,
         access_ui: -1,
@@ -719,29 +718,53 @@ const TF_TIME: usize = 2;
 const TF_PILL: usize = 3;
 const TF_HEADER: usize = 4;
 const TF_EMPTY: usize = 5;
+// A janela e os callbacks de desenho compartilham uma foto imutável das
+// pilhas. Só a chegada de dados novos copia o texto das notificações.
+fn grouped(mut data: Vec<Note>) -> Rc<[Group]> {
+    data.sort_by(|a, b| b.time.cmp(&a.time).then(b.id.cmp(&a.id)));
+    let mut indices = HashMap::new();
+    let mut groups = Vec::new();
+    for nt in data {
+        let i = indices.get(&nt.aumid).copied().unwrap_or(groups.len());
+        if i == groups.len() {
+            indices.insert(nt.aumid.clone(), i);
+            groups.push(Group { aumid: nt.aumid.clone(), app: nt.app.clone(), notes: Vec::new() });
+        }
+        groups[i].notes.push(nt);
+    }
+    groups.into()
+}
+
 fn rebuild() {
     let st = n();
-    let mut data;
-    {
+    let data = {
         let d = DADOS.lock().unwrap();
-        data = d.data.clone();
         st.access_ui = d.access;
-    }
-    // as mais novas em cima (issue #8); mesma hora: a de id maior vem antes
-    data.sort_by(|a, b| b.time.cmp(&a.time).then(b.id.cmp(&a.id)));
-    st.groups.clear();
-    for nt in &data {
-        if let Some(g) = st.groups.iter_mut().find(|g| g.aumid == nt.aumid) {
-            g.notes.push(nt.clone());
-        } else {
-            st.groups.push(Group { aumid: nt.aumid.clone(), app: nt.app.clone(), notes: vec![nt.clone()] });
-        }
-    }
-    let gs = st.groups.clone();
-    st.expanded.retain(|a| gs.iter().any(|g| &g.aumid == a && g.notes.len() >= 2));
-    let live: BTreeSet<u32> = data.iter().map(|x| x.id).collect();
+        d.data.clone()
+    };
+    let groups = grouped(data);
+    st.expanded.retain(|a| groups.iter().any(|g| &g.aumid == a && g.notes.len() >= 2));
+    let live: BTreeSet<u32> = groups.iter().flat_map(|g| g.notes.iter().map(|x| x.id)).collect();
     st.bodies.retain(|k, _| live.contains(k));
+    st.groups = groups;
 }
+
+#[test]
+fn pilhas_preservam_ordem_e_compartilham_o_texto_entre_quadros() {
+    let note = |id, time, app: &str| Note { id, time, aumid: app.into(), body: "通知".repeat(200), ..Default::default() };
+    let data = vec![note(1, 6, "X"), note(2, 5, "Y"), note(3, 6, "Y"), note(4, 4, "X")];
+    let storage = data[2].body.as_ptr();
+    let groups = grouped(data);
+    let frame = groups.clone();
+    assert_eq!(frame.len(), 2);
+    assert_eq!(frame[0].aumid, "Y");
+    assert_eq!(frame[0].notes.iter().map(|n| n.id).collect::<Vec<_>>(), [3, 2]);
+    assert_eq!(frame[1].notes.iter().map(|n| n.id).collect::<Vec<_>>(), [1, 4]);
+    assert_eq!(frame[0].notes[0].body.as_ptr(), storage);
+    assert!(Rc::ptr_eq(&groups, &frame));
+    assert!(grouped(Vec::new()).is_empty());
+}
+
 fn remove_ids(ids: &[u32]) {
     {
         let mut d = DADOS.lock().unwrap();
@@ -1422,21 +1445,24 @@ fn sync(els: &[El]) {
         }
     }
     // as que saíram ficam no fim da ordem e somem (as de um grupo que fechou sobem para o cartão de cima)
-    let keys: Vec<String> = st.anim.keys().cloned().collect();
-    for k in keys {
-        let a = st.anim.get_mut(&k).unwrap();
+    let mut saindo = Vec::new();
+    for (k, a) in &mut st.anim {
         if a.live {
             continue;
         }
-        if !st.order.contains(&k) {
-            st.order.insert(0, k.clone());
-        }
+        saindo.push(k.clone());
         if !a.anchor.is_empty() {
             if let Some(t) = els.iter().find(|e| e.key == a.anchor) {
                 let h = a.el.r.bottom - a.el.r.top;
                 a.el.r = rf(t.r.left, t.r.top, t.r.right, t.r.top + h);
             }
         }
+    }
+    if !saindo.is_empty() {
+        // A mesma ordem de inserir no início, sem mover os cartões vivos a cada saída.
+        saindo.reverse();
+        saindo.append(&mut st.order);
+        st.order = saindo;
     }
     if st.snap {
         for a in st.anim.values_mut() {
@@ -2040,6 +2066,7 @@ unsafe fn paint_on(dc: &ID2D1DeviceContext, _k: f32, vh: f32) {
     let Ok(br) = dc.CreateSolidColorBrush(&p.text, None) else { return };
     let (ox, oy) = (PAD_L + st.slide * COL_W, -st.scroll);
     let leo = liquid::leopard();
+    let groups = st.groups.clone();
     let order = st.order.clone();
     for key in &order {
         let Some(a) = st.anim.get_mut(key) else { continue };
@@ -2071,7 +2098,7 @@ unsafe fn paint_on(dc: &ID2D1DeviceContext, _k: f32, vh: f32) {
         if clip {
             dc.PushAxisAlignedClip(&rf(-1000.0, cut, 10000.0, 10000.0), D2D1_ANTIALIAS_MODE_ALIASED);
         }
-        let g = if e.group >= 0 { st.groups.get(e.group as usize).cloned() } else { None };
+        let g = if e.group >= 0 { groups.get(e.group as usize) } else { None };
         let no_glass = !card_glass() && st.foto.is_none();
         let fill_solid = |r: RectF, rad: f32, c1: Cor, c2: Cor| {
             br.SetColor(&if dark { c1 } else { c2 });
@@ -2080,8 +2107,8 @@ unsafe fn paint_on(dc: &ID2D1DeviceContext, _k: f32, vh: f32) {
         let hit = |r: RectF, act: Act, group: i32, note: i32, widget: i32, key: String| n().hits.push(Hit { r, act, group, note, widget, key });
         match e.kind {
             Kind::Card => {
-                let Some(g) = &g else { continue_layer(dc, clip, fade); continue };
-                let Some(nt) = g.notes.get(e.note as usize).cloned() else { continue_layer(dc, clip, fade); continue };
+                let Some(g) = g else { continue_layer(dc, clip, fade); continue };
+                let Some(nt) = g.notes.get(e.note as usize) else { continue_layer(dc, clip, fade); continue };
                 if !leo {
                     glass_rect(dc, r, card_r(), p.tint, alpha, -1e9);
                     if no_glass {
@@ -2089,7 +2116,7 @@ unsafe fn paint_on(dc: &ID2D1DeviceContext, _k: f32, vh: f32) {
                     }
                     realce(dc, &br, r, card_r());
                 }
-                draw_card(dc, &br, &p, g, &nt, r, &e.key);
+                draw_card(dc, &br, &p, g, nt, r, &e.key);
                 hit(r, e.act, e.group, e.note, -1, e.key.clone());
             }
             Kind::Under => {
@@ -2531,7 +2558,8 @@ fn open_app(nt: &Note) -> bool {
 }
 fn clear_group(gi: i32) {
     let st = n();
-    let Some(g) = st.groups.get(gi as usize).cloned() else { return };
+    let groups = st.groups.clone();
+    let Some(g) = groups.get(gi as usize) else { return };
     st.expanded.remove(&g.aumid);
     remove_ids(&g.notes.iter().map(|x| x.id).collect::<Vec<_>>());
 }
@@ -2545,7 +2573,8 @@ fn menu_pt(r: RectF) -> POINT {
 }
 fn options(gi: i32, ni: i32, r: RectF) {
     let st = n();
-    let Some(g) = st.groups.get(gi as usize).cloned() else { return };
+    let groups = st.groups.clone();
+    let Some(g) = groups.get(gi as usize) else { return };
     let Some(nt) = g.notes.get(ni as usize).cloned() else { return };
     let stack = g.notes.len() > 1 && !st.expanded.contains(&g.aumid);
     let mut items = vec![MItem::new(tr("Abrir ") + &nt.app, 1), MItem::new(tr(if stack { "Limpar Tudo" } else { "Limpar" }), 2)];
@@ -2658,7 +2687,8 @@ fn deslize(p: Ponto, d: f32) {
         return;
     }
     *ds = (-1, -1, 0.0, agora);
-    let Some(g) = st.groups.get(card.group as usize).cloned() else { return };
+    let groups = st.groups.clone();
+    let Some(g) = groups.get(card.group as usize) else { return };
     if g.notes.len() > 1 && !st.expanded.contains(&g.aumid) {
         clear_group(card.group);
     } else if let Some(nt) = g.notes.get(card.note as usize) {
@@ -2684,7 +2714,8 @@ fn click(p: Ponto) {
     };
     if hit.key == "x" {
         // ✕ do cartão: numa pilha fechada limpa o grupo todo
-        if let Some(g) = st.groups.get(hit.group as usize).cloned() {
+        let groups = st.groups.clone();
+        if let Some(g) = groups.get(hit.group as usize) {
             if g.notes.len() > 1 && !st.expanded.contains(&g.aumid) {
                 clear_group(hit.group);
             } else if let Some(nt) = g.notes.get(hit.note as usize) {
@@ -3847,7 +3878,9 @@ fn exemplos() -> Vec<Note> {
 /// modo foto: a Central aberta (`banner`: em vez dela, os banners da foto) com notificações de exemplo
 pub fn foto(tela_w: f32, tela_h: f32, banner: bool) {
     let st = n();
-    formats();
+    if st.tf.is_none() {
+        formats();
+    }
     default_widgets();
     let k = ui::foto_scale();
     {

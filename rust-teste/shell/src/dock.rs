@@ -406,6 +406,7 @@ struct D {
     stack_style: String,
     /// modo foto: a tela inteira (px) e a escala
     foto: Option<(RECT, f32)>,
+    icones_foto: Vec<Option<IconeFoto>>,
     /// PR #355: o monitor deste Dock (0 = o do ajuste dock_monitor, o principal)
     mon: isize,
 }
@@ -577,6 +578,7 @@ fn new_d() -> D {
         stack_rt: 0,
         stack_style: String::new(),
         foto: None,
+        icones_foto: Vec::new(),
         mon: 0,
     }
 }
@@ -2929,6 +2931,63 @@ fn barra_rect() -> Option<RectF> {
     let (bw, bh) = ((ax / 3.0).max(80.0), 5.0);
     Some(rf((ax - bw) / 2.0, h - 4.0 - bh, (ax + bw) / 2.0, h - 4.0))
 }
+// No --medir, o WIC recalcula o filtro cúbico de cada ícone grande em cada
+// EndDraw. Guarde só a miniatura na grade de pixels da foto, com a mesma
+// fase subpixel. A foto simples e o Dock da área de trabalho desenham direto.
+struct IconeFoto {
+    origem: ID2D1Bitmap,
+    destino: RectF,
+    base: Matrix3x2,
+    imagem: ID2D1Bitmap1,
+}
+
+const MAX_ICONES_FOTO: usize = 64;
+const LADO_MAX_FOTO: f32 = 128.0;
+
+fn caixa_foto(r: RectF, base: Matrix3x2) -> Option<RectF> {
+    let px = rf(
+        (base.M31 + base.M11 * r.left).floor(),
+        (base.M32 + base.M22 * r.top).floor(),
+        (base.M31 + base.M11 * r.right).ceil(),
+        (base.M32 + base.M22 * r.bottom).ceil(),
+    );
+    let cabe = |v| (1.0..=LADO_MAX_FOTO).contains(&v);
+    (cabe(px.right - px.left) && cabe(px.bottom - px.top)).then_some(px)
+}
+
+unsafe fn foto_icone(slot: &mut Option<IconeFoto>, dc: &ID2D1DeviceContext, b: &ID2D1Bitmap, r: RectF, base: Matrix3x2) -> Option<()> {
+    let px = caixa_foto(r, base)?;
+    if !slot.as_ref().is_some_and(|i| i.origem == *b && i.destino == r && i.base == base) {
+        let old = dc.GetTarget().ok()?;
+        let props = D2D1_BITMAP_PROPERTIES1 {
+            pixelFormat: dc.GetPixelFormat(), dpiX: 96.0, dpiY: 96.0,
+            bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET, ..Default::default()
+        };
+        let size = D2D_SIZE_U { width: (px.right - px.left) as u32, height: (px.bottom - px.top) as u32 };
+        let imagem = dc.CreateBitmap(size, None, 0, &props).ok()?;
+        dc.SetTarget(&imagem);
+        dc.Clear(Some(&col(0.0, 0.0, 0.0, 0.0)));
+        dc.SetTransform(&Matrix3x2 { M31: base.M31 - px.left, M32: base.M32 - px.top, ..base });
+        dc.DrawBitmap(b, Some(&r), 1.0, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None);
+        dc.SetTarget(&old);
+        *slot = Some(IconeFoto { origem: b.clone(), destino: r, base, imagem });
+    }
+    let mini = slot.as_ref()?;
+    dc.SetTransform(&mat::ident());
+    dc.DrawBitmap(&mini.imagem, Some(&px), 1.0, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, None, None);
+    dc.SetTransform(&base);
+    Some(())
+}
+
+#[test]
+fn miniatura_da_foto_cobre_fracoes_e_limita_a_memoria() {
+    let base = Matrix3x2 { M11: 1.5, M22: 1.5, M31: 20.0, M32: -4.0, ..Default::default() };
+    assert_eq!(caixa_foto(rf(0.5, 1.0, 32.5, 33.0), base), Some(rf(20.0, -3.0, 69.0, 46.0)));
+    assert!(caixa_foto(rf(0.0, 0.0, 128.0, 128.0), mat::ident()).is_some());
+    assert!(caixa_foto(rf(0.0, 0.0, 128.0, 128.0), base).is_none());
+    assert!(caixa_foto(rf(0.0, 0.0, 0.0, 1.0), base).is_none());
+}
+
 #[allow(unused_assignments)]
 unsafe fn paint_on(rt: &ID2D1RenderTarget, k: f32, lbox: Option<LabelBox>) {
     let st = d();
@@ -3199,7 +3258,10 @@ unsafe fn paint_on(rt: &ID2D1RenderTarget, k: f32, lbox: Option<LabelBox>) {
             if cal_vidro {
             } else if let Some(bb) = &b {
                 if let Ok(dc) = rt.cast::<ID2D1DeviceContext>() {
-                    dc.DrawBitmap(bb, Some(&iw), 1.0, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None);
+                    let mini = st.icones_foto.get_mut(i).and_then(|slot| foto_icone(slot, &dc, bb, iw, base));
+                    if mini.is_none() {
+                        dc.DrawBitmap(bb, Some(&iw), 1.0, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None);
+                    }
                 } else {
                     rt.DrawBitmap(bb, Some(&iw), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
                 }
@@ -5474,6 +5536,17 @@ fn raise_layers(st: &D) {
 /// modo foto: o Dock desenhado na tela da foto (tela: px; escala), com o mouse opcional sobre um app (etiqueta e
 /// ampliação)
 pub fn foto(tela: RECT, escala: f32, mouse_no_app: Option<usize>) {
+    // A mesma cena durante uma captura: ajustes, apps, escala e mouse
+    // são fixos. Repinte o Dock inteiro sem remontar a lista e o layout.
+    let st = d();
+    if st.foto.is_some() {
+        if !st.desligado {
+            // No máximo 64 × 128 × 128 × 4 bytes de pixels extras (4 MiB).
+            st.icones_foto.resize_with(st.items.len().min(MAX_ICONES_FOTO), || None);
+            paint();
+        }
+        return;
+    }
     d().foto = Some((tela, escala));
     read_settings();
     if d().desligado {
