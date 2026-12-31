@@ -3892,6 +3892,9 @@ pub fn foto(tela_w: f32, tela_h: f32, banner: bool) {
     let y0 = menubar::bar_pt();
     st.foto = Some(((tela_w - COL_W) * k, y0 * k, tela_h - y0));
     if banner {
+        // A foto não roda banner_frame para retirar as que saíram. Cada
+        // repetição de --medir representa a mesma cena, sem novos avisos.
+        st.bans.clear();
         for nt in exemplos().into_iter().take(2).rev() {
             banner_show_note(nt);
         }

@@ -5535,14 +5535,12 @@ fn raise_layers(st: &D) {
 }
 /// modo foto: o Dock desenhado na tela da foto (tela: px; escala), com o mouse opcional sobre um app (etiqueta e
 /// ampliação)
-pub fn foto(tela: RECT, escala: f32, mouse_no_app: Option<usize>) {
+pub fn foto(tela: RECT, escala: f32, mouse_no_app: Option<usize>, repetir: bool) {
     // A mesma cena durante uma captura: ajustes, apps, escala e mouse
     // são fixos. Repinte o Dock inteiro sem remontar a lista e o layout.
     let st = d();
     if st.foto.is_some() {
         if !st.desligado {
-            // No máximo 64 × 128 × 128 × 4 bytes de pixels extras (4 MiB).
-            st.icones_foto.resize_with(st.items.len().min(MAX_ICONES_FOTO), || None);
             paint();
         }
         return;
@@ -5567,6 +5565,11 @@ pub fn foto(tela: RECT, escala: f32, mouse_no_app: Option<usize>) {
             d().mag_spring.snap(1.0);
             layout();
         }
+    }
+    if repetir {
+        // No máximo 64 × 128 × 128 × 4 bytes de pixels extras (4 MiB).
+        let st = d();
+        st.icones_foto.resize_with(st.items.len().min(MAX_ICONES_FOTO), || None);
     }
     paint();
 }

@@ -123,6 +123,7 @@ pub fn rodar(out: &str, args: &[String]) -> Result<()> {
     }
     apps::load(&format!("{}\\{}", shell::dir(), nomes::EXE_FINDER));
     // --medir=N: desenha a cena mais N vezes e grava o tempo de cada desenho (CPU + Flush do D2D) em <png>.medir.txt
+    let repeticoes = val(args, "--medir=").and_then(|v| v.parse::<usize>().ok());
     let desenhar = || {
     let tela = RECT { left: 0, top: 0, right: (w * sc) as i32, bottom: (h * sc) as i32 };
     let mouse = val(args, "--mouse=").and_then(|v| v.parse().ok());
@@ -136,7 +137,7 @@ pub fn rodar(out: &str, args: &[String]) -> Result<()> {
         let extra = painel.split_once(':').map(|x| x.1).unwrap_or("");
         crate::launchpad::foto(w, h, if extra == "tremendo" { "" } else { extra }, extra == "tremendo");
     }
-    dock::foto(tela, sc, mouse);
+    dock::foto(tela, sc, mouse, repeticoes.is_some());
     // um painel aberto por cima: --painel=central[:wifi|bluetooth|foco|tela|som|editar]
     if let Some(p) = val(args, "--painel=") {
         let (nome, extra) = p.split_once(':').unwrap_or((p, ""));
@@ -255,7 +256,7 @@ pub fn rodar(out: &str, args: &[String]) -> Result<()> {
     }
     };
     desenhar();
-    if let Some(n) = val(args, "--medir=").and_then(|v| v.parse::<usize>().ok()) {
+    if let Some(n) = repeticoes {
         let n = n.max(1);
         let painel = val(args, "--painel=").unwrap_or("(só barra e Dock)");
         let mut linha = format!("{painel}\t{n}\t{}", medir(&dc, n, desenhar)?);
