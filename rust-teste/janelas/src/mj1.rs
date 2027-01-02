@@ -2281,8 +2281,13 @@ pub fn fullscreen(h: HWND) -> bool {
         let cobre = a.x <= m.left && a.y <= m.top && a.x + cr.right >= m.right && a.y + cr.bottom >= m.bottom
             || comum::ampliacao::tela_cheia_com_menu(h, m, RECT { left: a.x, top: a.y, right: a.x + cr.right, bottom: a.y + cr.bottom });
         // maximizada: o Chrome entra no F11 a partir do maximizado; conta como tela cheia se cobre o monitor inteiro, além
-        // da área de trabalho
+        // da área de trabalho — exceto quando mantém WS_CAPTION com as bordas de redimensionamento saindo pelos quatro
+        // lados (janela maximizada que o Windows esticou na área antiga ao trocar modo de energia/tela).
         if zoomed(h) {
+            let com_titulo = (get_style(h) as u32 & WS_CAPTION.0) == WS_CAPTION.0;
+            if maximizada_na_area_antiga(com_titulo, win_rect(h), mi.rcWork, m) {
+                return false;
+            }
             return cobre && mi.rcWork != mi.rcMonitor;
         }
         // Players e jogos entram em tela cheia sem tirar o estilo da barra de título (WS_CAPTION), então o estilo não
@@ -2290,6 +2295,16 @@ pub fn fullscreen(h: HWND) -> bool {
         // isso pelo caminho comum (a área de trabalho limita); quem se dimensiona assim quer a tela toda.
         cobre
     }
+}
+fn maximizada_na_area_antiga(com_titulo: bool, wr: RECT, work: RECT, monitor: RECT) -> bool {
+    com_titulo
+        && work.right > work.left
+        && work.bottom > work.top
+        && work != monitor
+        && wr.left < monitor.left
+        && wr.top < monitor.top
+        && wr.right > monitor.right
+        && wr.bottom > monitor.bottom
 }
 static OWN: AtomicI32 = AtomicI32::new(-1);
 /// um dos apps do próprio WacOS (WacOS*.exe): no macOS 27 a barra deles não tem título
@@ -2998,6 +3013,17 @@ mod testes_menu_local {
             DestroyWindow(normal).unwrap();
             UnregisterClassW(classe, inst).unwrap();
         }
+    }
+
+    #[test]
+    fn maximizada_na_area_antiga_nao_vira_tela_cheia_na_dll() {
+        let m = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+        let wa = RECT { left: 0, top: 28, right: 1920, bottom: 1080 };
+        let esticada = RECT { left: -8, top: -8, right: 1928, bottom: 1088 };
+        assert!(maximizada_na_area_antiga(true, esticada, wa, m));
+        assert!(!maximizada_na_area_antiga(false, esticada, wa, m));
+        assert!(!maximizada_na_area_antiga(true, m, wa, m));
+        assert!(!maximizada_na_area_antiga(true, esticada, m, m));
     }
 
     #[test]

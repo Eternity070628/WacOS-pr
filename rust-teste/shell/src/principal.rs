@@ -15,9 +15,11 @@ use comum::windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use comum::windows::Win32::System::Diagnostics::Debug::*;
 use comum::windows::Win32::System::LibraryLoader::*;
 use comum::windows::Win32::System::Ole::OleInitialize;
+use comum::windows::Win32::System::Power::{RegisterPowerSettingNotification, POWERBROADCAST_SETTING};
 use comum::windows::Win32::System::Registry::*;
 use comum::windows::Win32::System::RemoteDesktop::*;
 use comum::windows::Win32::System::SystemInformation::GetTickCount;
+use comum::windows::Win32::System::SystemServices::{GUID_ACDC_POWER_SOURCE, GUID_CONSOLE_DISPLAY_STATE, GUID_POWERSCHEME_PERSONALITY, GUID_POWER_SAVING_STATUS};
 use comum::windows::Win32::System::Threading::*;
 use comum::windows::Win32::UI::Accessibility::*;
 use comum::windows::Win32::UI::HiDpi::*;
@@ -2229,6 +2231,7 @@ pub fn apply_work_area() {
     unsafe {
         let _ = EnumWindows(Some(cb2), LPARAM(0));
     }
+    crate::limites::agendar_reconferencia();
     mesa::atualizar_area_explorador();
 }
 fn restore() {
@@ -2540,8 +2543,32 @@ pub(crate) fn is_fullscreen(mut fg: HWND) -> bool {
             return true;
         }
         let u = work_area_for(hm);
+        let mut w = RECT::default();
+        if com_titulo && GetWindowRect(fg, &mut w).is_ok() && maximizada_na_area_antiga(com_titulo, true, w, u, m) {
+            return false;
+        }
         u.right > u.left && u.bottom > u.top && u != m
     }
+}
+/// Janela maximizada com barra de título cujas bordas de redimensionamento saem pelos quatro
+/// lados do monitor (o Windows a maximizou contra a tela inteira em vez da área reservada, por
+/// exemplo ao trocar o modo de energia ou a taxa de atualização): não é tela cheia.
+fn maximizada_na_area_antiga(com_titulo: bool, zoomed: bool, wr: RECT, work: RECT, monitor: RECT) -> bool {
+    com_titulo
+        && zoomed
+        && work.right > work.left
+        && work.bottom > work.top
+        && work != monitor
+        && wr.left < monitor.left
+        && wr.top < monitor.top
+        && wr.right > monitor.right
+        && wr.bottom > monitor.bottom
+}
+fn deve_reencaixar_por_energia(guid: GUID, valor: u32) -> bool {
+    guid == GUID_POWERSCHEME_PERSONALITY
+        || guid == GUID_POWER_SAVING_STATUS
+        || guid == GUID_ACDC_POWER_SOURCE
+        || (guid == GUID_CONSOLE_DISPLAY_STATE && valor != 0)
 }
 /// Jogo em tela cheia sem borda que o Windows/Unreal posicionou abaixo do topo do monitor (debaixo da barra de menus)
 /// em vez do topo do monitor: mesmo tamanho do monitor, mas o topo ficou abaixo de `rcMonitor.top` e o pé passou do
@@ -3208,19 +3235,41 @@ unsafe extern "system" fn msg_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LR
         if w_.0 as u32 == WTS_SESSION_UNLOCK {
             // as janelas voltam para dentro da área da barra de menus na hora (#569)
             hide_taskbars();
-            crate::limites::reconferir_todas();
+            crate::limites::reconferir_pos_evento();
         }
         return LRESULT(0);
     }
-    // PBT_APMRESUMEAUTOMATIC (0x12) e PBT_APMRESUMESUSPEND (7)
-    if m == WM_POWERBROADCAST && w_.0 == 0xA {
-        crate::alerta_bateria::conferir(); // PBT_APMPOWERSTATUSCHANGE
+    if m == WM_DISPLAYCHANGE && !QUITTING.load(Ordering::Relaxed) {
+        // Troca de modo de energia / taxa de atualização pode fazer o Windows reexpandir janelas maximizadas
+        // contra o monitor inteiro antes da área reservada voltar.
+        apply_work_area();
+        crate::limites::reconferir_pos_evento();
+        check_fullscreen();
+        return LRESULT(0);
+    }
+    // PBT_APMPOWERSTATUSCHANGE (0xA), PBT_POWERSETTINGCHANGE (0x8013), PBT_APMRESUMEAUTOMATIC (0x12) e PBT_APMRESUMESUSPEND (7)
+    if m == WM_POWERBROADCAST && w_.0 == PBT_APMPOWERSTATUSCHANGE as usize {
+        crate::alerta_bateria::conferir();
+        if !QUITTING.load(Ordering::Relaxed) {
+            apply_work_area();
+            crate::limites::reconferir_pos_evento();
+            check_fullscreen();
+        }
+    }
+    if m == WM_POWERBROADCAST && w_.0 == PBT_POWERSETTINGCHANGE as usize && l.0 != 0 && !QUITTING.load(Ordering::Relaxed) {
+        let ps = &*(l.0 as *const POWERBROADCAST_SETTING);
+        let valor = if ps.DataLength >= 4 { *(ps.Data.as_ptr() as *const u32) } else { 1 };
+        if deve_reencaixar_por_energia(ps.PowerSetting, valor) {
+            apply_work_area();
+            crate::limites::reconferir_pos_evento();
+            check_fullscreen();
+        }
     }
     if m == WM_POWERBROADCAST && (w_.0 == 0x12 || w_.0 == 0x7) {
         // acordou: o Windows reposiciona as janelas contra a tela inteira antes da barra de menus voltar a reservar o
         // espaço dela; elas sobem para debaixo da barra (Huli_Reece). A área volta e as janelas são conferidas
         refresh_after_session_change();
-        crate::limites::reconferir_todas();
+        crate::limites::reconferir_pos_evento();
     }
     if m == WM_SETTINGCHANGE && w_.0 == SPI_SETWORKAREA.0 as usize && !QUITTING.load(Ordering::Relaxed) {
         if crate::mydockfinder::running() {
@@ -4082,6 +4131,9 @@ pub fn rodar(args: &[String]) -> i32 {
         shell::set_msg_wnd(g_msg);
         apps::ours().push(g_msg);
         let _ = WTSRegisterSessionNotification(g_msg, NOTIFY_FOR_THIS_SESSION);
+        for g in [&GUID_POWERSCHEME_PERSONALITY, &GUID_POWER_SAVING_STATUS, &GUID_ACDC_POWER_SOURCE, &GUID_CONSOLE_DISPLAY_STATE] {
+            let _ = RegisterPowerSettingNotification(HANDLE(g_msg.0), g, DEVICE_NOTIFY_WINDOW_HANDLE);
+        }
         let _ = ChangeWindowMessageFilterEx(g_msg, RegisterWindowMessageW(w!("WacOSMenuVidro")), MSGFLT_ALLOW, None);
         let _ = comum::windows::Win32::System::RemoteDesktop::WTSRegisterSessionNotification(g_msg, comum::windows::Win32::System::RemoteDesktop::NOTIFY_FOR_THIS_SESSION);
         crate::bloqueio_midia::start();
@@ -4505,6 +4557,29 @@ mod testes_tela_cheia {
         assert_eq!(l, [3]);
         rodar(&mut l, 3, &[]); // saiu da tela cheia
         assert!(l.is_empty());
+    }
+
+    #[test]
+    fn maximizada_esticada_na_area_antiga_nao_e_tela_cheia() {
+        let m = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+        let wa = RECT { left: 0, top: 28, right: 1920, bottom: 1080 };
+        let esticada = RECT { left: -8, top: -8, right: 1928, bottom: 1088 };
+        // Maximized captioned app stretched across full monitor (resize frame protruding outside all 4 edges)
+        assert!(maximizada_na_area_antiga(true, true, esticada, wa, m));
+        // F11 borderless fullscreen (no WS_CAPTION) is still fullscreen
+        assert!(!maximizada_na_area_antiga(false, true, esticada, wa, m));
+        // Borderless fullscreen game keeping WS_CAPTION has exact monitor bounds (not protruding on all 4 sides)
+        assert!(!maximizada_na_area_antiga(true, true, m, wa, m));
+        // No reserved work area -> not stuck on an old work area
+        assert!(!maximizada_na_area_antiga(true, true, esticada, m, m));
+        // Non-maximized window
+        assert!(!maximizada_na_area_antiga(true, false, esticada, wa, m));
+
+        assert!(deve_reencaixar_por_energia(GUID_POWERSCHEME_PERSONALITY, 0));
+        assert!(deve_reencaixar_por_energia(GUID_POWER_SAVING_STATUS, 1));
+        assert!(deve_reencaixar_por_energia(GUID_ACDC_POWER_SOURCE, 0));
+        assert!(deve_reencaixar_por_energia(GUID_CONSOLE_DISPLAY_STATE, 1));
+        assert!(!deve_reencaixar_por_energia(GUID_CONSOLE_DISPLAY_STATE, 0));
     }
 
     #[test]

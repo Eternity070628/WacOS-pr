@@ -43,6 +43,7 @@ struct S {
     feitas: Vec<isize>,
     antes: HashMap<isize, (RECT, i32, u32)>,
     antes_wa: HashMap<isize, RECT>,
+    ultimo_evento: u32,
     era_max: Vec<isize>,
     // acabou de sair de maximizada: com barra de título e do tamanho do monitor não é tela cheia (é o tamanho "normal" que o
     // app guardou), então volta para a área de trabalho mesmo cobrindo o monitor inteiro. Vale até o tique guardado.
@@ -50,7 +51,7 @@ struct S {
 }
 static SS: Global<Option<S>> = Global::new(None);
 fn s() -> &'static mut S {
-    SS.get().get_or_insert_with(|| S { hook_move: HWINEVENTHOOK::default(), hook_show: HWINEVENTHOOK::default(), rechecks: Vec::new(), timer: 0, feitas: Vec::new(), antes: HashMap::new(), antes_wa: HashMap::new(), era_max: Vec::new(), saiu_max: HashMap::new() })
+    SS.get().get_or_insert_with(|| S { hook_move: HWINEVENTHOOK::default(), hook_show: HWINEVENTHOOK::default(), rechecks: Vec::new(), timer: 0, feitas: Vec::new(), antes: HashMap::new(), antes_wa: HashMap::new(), ultimo_evento: 0, era_max: Vec::new(), saiu_max: HashMap::new() })
 }
 /// jogo em "tela cheia sem borda" (Discord, build 69: Rocket League e quase todo jogo sem borda, em um ou mais monitores):
 /// sem barra de título e cobrindo o monitor inteiro, pela janela ou pela área do app. Quem guarda o WS_THICKFRAME sem
@@ -450,6 +451,29 @@ mod tests {
     }
 
     #[test]
+    fn evento_novo_renova_tentativas_sem_zerar_rajada_em_andamento() {
+        let mut ultimo = 0u32;
+        let mut feitas = vec![7isize];
+        let mut antes = std::collections::HashMap::new();
+        antes.insert(7, (super::RECT { left: -8, top: -8, right: 1928, bottom: 1088 }, 2, 100));
+        assert!(super::limpar_para_novo_evento(&mut ultimo, 1000, &mut feitas, &mut antes));
+        assert!(feitas.is_empty());
+        assert!(antes.is_empty());
+
+        feitas.push(7);
+        antes.insert(7, (super::RECT { left: -8, top: -8, right: 1928, bottom: 1088 }, 1, 1200));
+        // Inside the same 1500 ms event burst, retry progress must stay intact (#1605)
+        assert!(!super::limpar_para_novo_evento(&mut ultimo, 2000, &mut feitas, &mut antes));
+        assert_eq!(feitas, [7]);
+        assert_eq!(antes.get(&7).map(|x| x.1), Some(1));
+
+        // After the burst finishes, a subsequent power/display change gets a fresh retry budget
+        assert!(super::limpar_para_novo_evento(&mut ultimo, 3000, &mut feitas, &mut antes));
+        assert!(feitas.is_empty());
+        assert!(antes.is_empty());
+    }
+
+    #[test]
     fn captioned_borderless_fullscreen_game_is_never_moved() {
         // Discord: jogo sem borda com WS_CAPTION e a moldura tirada pelo próprio jogo, maximizado no monitor inteiro
         let mon = super::RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
@@ -586,18 +610,44 @@ pub fn clamp_agora() {
 /// tarefas, por baixo da barra de menus e do Dock): as com a barra do Mac só eram ajustadas pelo ampliar, ao maximizar.
 /// Na conferência geral (arranque, área de trabalho mudou) elas também voltam para a área do WacOS.
 static TODAS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn limpar_para_novo_evento(ultimo_evento: &mut u32, now: u32, feitas: &mut Vec<isize>, antes: &mut HashMap<isize, (RECT, i32, u32)>) -> bool {
+    let novo = *ultimo_evento == 0 || now.wrapping_sub(*ultimo_evento) >= 1500;
+    if novo {
+        feitas.clear();
+        antes.clear();
+        *ultimo_evento = now.max(1);
+    }
+    novo
+}
+/// Agenda a conferência geral sem executar de forma síncrona (seguro para chamar de dentro de `apply_work_area`).
+pub fn agendar_reconferencia() {
+    if shell::foto() || shell::setting("limitar_janelas", "1") != "1" || EPOCH.load(Ordering::Acquire) & 1 == 0 {
+        return;
+    }
+    let st = s();
+    if st.rechecks.iter().filter(|(h, ..)| *h == 0).count() >= 6 {
+        return;
+    }
+    later(0, &[80, 300, 1200]);
+}
+/// Novo evento do sistema (desbloqueio, retorno da suspensão, troca de modo de energia ou de tela):
+/// limpa tentativas de eventos anteriores (preservando a progressão dentro da mesma rajada) e reconfere tudo.
+pub fn reconferir_pos_evento() {
+    if shell::foto() || shell::setting("limitar_janelas", "1") != "1" || EPOCH.load(Ordering::Acquire) & 1 == 0 {
+        return;
+    }
+    let st = s();
+    limpar_para_novo_evento(&mut st.ultimo_evento, unsafe { GetTickCount() }, &mut st.feitas, &mut st.antes);
+    reconferir_todas();
+}
 /// confere todas as janelas de novo daqui a pouco (ao acordar e quando a área de trabalho volta a ter a barra de menus):
 /// o Windows reposiciona as janelas contra a tela inteira nessa hora e elas ficavam debaixo da barra (Huli_Reece, #Discord)
 pub fn reconferir_todas() {
-    if shell::foto() || shell::setting("limitar_janelas", "1") != "1" {
+    if shell::foto() || shell::setting("limitar_janelas", "1") != "1" || EPOCH.load(Ordering::Acquire) & 1 == 0 {
         return;
     }
     clamp_agora();
-    let st = s();
-    if st.rechecks.iter().filter(|(h, ..)| *h == 0).count() >= 6 {
-        return; // já há conferências marcadas
-    }
-    later(0, &[80, 300, 1200]);
+    agendar_reconferencia();
 }
 pub fn start() {
     if shell::foto() || shell::setting("limitar_janelas", "1") != "1" {
@@ -638,6 +688,7 @@ pub fn stop() {
     st.rechecks.clear();
     st.antes.clear();
     st.antes_wa.clear();
+    st.ultimo_evento = 0;
     st.saiu_max.clear();
     st.era_max.clear();
     st.feitas.clear();
@@ -655,44 +706,66 @@ enum MaxAction {
 fn ficou_na_area_antiga(sem_titulo: bool, wr: RECT, wa: RECT, m: RECT) -> bool {
     !sem_titulo && wa != m && wr.left < m.left && wr.top < m.top && wr.right > m.right && wr.bottom > m.bottom
 }
-/// No arranque o Explorador devolve a área dos outros monitores por um instante e as maximizadas crescem até o monitor
-/// inteiro. O aviso do apply_work_area não as encolhe de volta (o Windows só reencaixa quando a janela é ativada): ficavam
-/// por cima da barra de menus, as com moldura própria (Chromium, Electron) contavam como tela cheia e a barra e o Dock
-/// sumiam daquele monitor. Vão para a área nova sem ativar; só logo depois de a área mudar, e até 3 vezes. Devolve true
-/// se mexeu
+/// No arranque, ao trocar o modo de energia/tela ou ao desbloquear, o Windows/Explorador pode devolver a área do
+/// monitor por um instante e as maximizadas crescem até o monitor inteiro. O aviso do apply_work_area não as encolhe de
+/// volta (o Windows só reencaixa quando a janela é ativada): ficavam por cima da barra de menus, as com moldura própria
+/// (Chromium, Electron) contavam como tela cheia e a barra e o Dock sumiam daquele monitor. Vão para a área reservada
+/// sem ativar, usando a mesma progressão de tentativas (reaplicando SPI_SETWORKAREA + SWP_FRAMECHANGED se ignorarem o
+/// primeiro SetWindowPos). Devolve true se tratou a janela.
 unsafe fn reencaixa_area_antiga(h: HWND) -> bool {
-    if !principal::area_mudou_ha_pouco() {
-        return false;
-    }
     let hm = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
     let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
     let mut wr = RECT::default();
     if !GetMonitorInfoW(hm, &mut mi).as_bool() || GetWindowRect(h, &mut wr).is_err() {
         return false;
     }
+    let wa = principal::work_area_for(hm);
     let sem_titulo = GetWindowLongW(h, GWL_STYLE) as u32 & WS_CAPTION.0 != WS_CAPTION.0;
-    if !ficou_na_area_antiga(sem_titulo, wr, mi.rcWork, mi.rcMonitor) {
+    if !ficou_na_area_antiga(sem_titulo, wr, wa, mi.rcMonitor) {
         return false;
     }
+    let k = h.0 as isize;
     let st = s();
+    sync_work_area_tracking(&mut st.antes, &mut st.antes_wa, &mut st.feitas, k, wa);
+    if st.feitas.contains(&k) {
+        return true;
+    }
+    if mi.rcWork != wa {
+        // Restaura a área de trabalho antes do SetWindowPos para o WM_GETMINMAXINFO da janela ver a área reservada.
+        principal::apply_work_area();
+    }
     if st.antes.len() > 64 {
         st.antes.clear();
     }
+    if st.feitas.len() > 64 {
+        st.feitas.clear();
+    }
     let now = GetTickCount();
-    let a = st.antes.entry(h.0 as isize).or_insert((RECT::default(), 0, 0));
-    if a.1 >= 3 {
-        return false;
-    }
-    if a.1 > 0 && now.wrapping_sub(a.2) < 300 {
-        return true; // a correção ainda não chegou
-    }
-    *a = (wr, a.1 + 1, now);
-    let (wa, m) = (mi.rcWork, mi.rcMonitor);
+    let a = st.antes.entry(k).or_insert((RECT::default(), 0, 0));
+    let m = mi.rcMonitor;
     let (l, t) = (wa.left + wr.left - m.left, wa.top + wr.top - m.top);
     let (d, b) = (wa.right + wr.right - m.right, wa.bottom + wr.bottom - m.bottom);
-    let _ = SetWindowPos(h, None, l, t, d - l, b - t, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
-    log!("limites: maximizada '{}' ficou na área antiga: volta para a área de trabalho", shell::class_name(h));
-    true
+    match decide_max_retry(a.1, a.0 == wr, now.wrapping_sub(a.2), sem_titulo) {
+        MaxRetry::Wait => true,
+        MaxRetry::GiveUp => {
+            st.feitas.push(k);
+            log!("limites: maximizada '{}' insistiu na área antiga", shell::class_name(h));
+            true
+        }
+        MaxRetry::ReapplyWorkArea => {
+            *a = (wr, a.1 + 1, now);
+            let _ = PostMessageW(h, WM_SETTINGCHANGE, WPARAM(SPI_SETWORKAREA.0 as usize), LPARAM(0));
+            let _ = SetWindowPos(h, None, l, t, d - l, b - t, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_FRAMECHANGED | SWP_ASYNCWINDOWPOS);
+            log!("limites: maximizada '{}' não saiu da área antiga; reaplicando área de trabalho", shell::class_name(h));
+            true
+        }
+        MaxRetry::SetPos => {
+            *a = (wr, a.1 + 1, now);
+            let _ = SetWindowPos(h, None, l, t, d - l, b - t, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
+            log!("limites: maximizada '{}' ficou na área antiga: volta para a área de trabalho", shell::class_name(h));
+            true
+        }
+    }
 }
 
 /// `cliente`: a área do app na tela. Cobrindo o monitor inteiro é tela cheia (como no principal::is_fullscreen, que
